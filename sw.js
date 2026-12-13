@@ -1,5 +1,5 @@
-// Harness Executive OS - Universal Unified Service Worker (v7.0 Signal-Only)
-const CACHE_NAME = 'harness-executive-v7.0';
+// Harness Execution OS v2 - Service Worker (v2.0)
+const CACHE_NAME = 'harness-v2.0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -8,21 +8,13 @@ const STATIC_ASSETS = [
   '/apple-touch-icon.png',
   '/icon-192.png',
   '/icon-512.png',
-  '/css/app.css?v=7.0',
-  '/js/api_bridge.js?v=7.0',
-  '/js/metro.js?v=7.0',
-  '/js/dashboard.js?v=7.0',
-  '/js/study.js?v=7.0',
-  '/js/today.js?v=7.0',
-  '/js/tum.js?v=7.0',
-  '/js/projects.js?v=7.0',
-  '/js/body.js?v=7.0',
-  '/js/knowledge.js?v=7.0',
-  '/js/plans_logs.js?v=7.0',
-  '/js/focus_timer.js?v=7.0',
-  '/js/command_palette.js?v=7.0',
-  '/js/kill_list.js?v=7.0',
-  '/js/app.js?v=7.0'
+  '/css/app.css?v=2.0',
+  '/js/v2/api_client.js?v=2.0',
+  '/js/v2/today_view.js?v=2.0',
+  '/js/v2/week_view.js?v=2.0',
+  '/js/v2/exams_view.js?v=2.0',
+  '/js/v2/tum_view.js?v=2.0',
+  '/js/v2/app.js?v=2.0'
 ];
 
 self.addEventListener('install', (event) => {
@@ -42,9 +34,9 @@ self.addEventListener('activate', (event) => {
       return Promise.all(
         keys.map((key) => {
           if (key !== CACHE_NAME) {
-            console.log('[SW] Purging outdated cache:', key);
             return caches.delete(key);
           }
+          return Promise.resolve();
         })
       );
     })
@@ -61,11 +53,11 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
 
-  // Never cache API or RPC mutations
   if (url.includes('/api/')) {
     event.respondWith(
       fetch(event.request).catch(() => {
-        return new Response(JSON.stringify({ error: 'Network offline (cached)' }), {
+        return new Response(JSON.stringify({ error: 'Network offline' }), {
+          status: 503,
           headers: { 'Content-Type': 'application/json' }
         });
       })
@@ -73,7 +65,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML pages and app scripts to guarantee freshness
   event.respondWith(
     fetch(event.request)
       .then((response) => {

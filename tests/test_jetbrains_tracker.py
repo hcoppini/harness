@@ -70,3 +70,17 @@ def test_deadline_and_penalty_calculation(jb_env):
     status2 = jetbrains_service.get_jetbrains_status()
     assert status2["days_left"] <= 0
     assert status2["penalty_active"] is True
+
+
+def test_topics_behind_and_weekly_hours(jb_env):
+    """Verifies tracking of backlog topics and dedicated coding studies hours."""
+    status = jetbrains_service.get_jetbrains_status()
+    assert status["topics_behind"] == 4
+    assert status["weekly_hours_target"] >= 1.0
+
+    res = jetbrains_service.set_topics_behind(3)
+    assert res["topics_behind"] == 3
+
+    res2 = jetbrains_service.set_weekly_hours_target(1.5)
+    assert res2["weekly_hours_target"] == 1.5
+

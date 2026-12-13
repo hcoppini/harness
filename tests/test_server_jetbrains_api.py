@@ -30,3 +30,11 @@ def test_api_jetbrains_methods(tmp_path, monkeypatch):
     res_interview = api.toggle_jetbrains_interview(True)
     assert res_interview["interview_completed"] is True
     assert res_interview["is_semester_2_eligible"] is True
+
+    # 5. Topics behind and weekly hours
+    res_behind = api.set_jetbrains_topics_behind(4)
+    assert res_behind["topics_behind"] == 4
+
+    res_hours = api.set_jetbrains_weekly_hours_target(1.25)
+    assert res_hours["weekly_hours_target"] == 1.25
+

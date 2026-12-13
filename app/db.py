@@ -282,10 +282,26 @@ def init_db(db_path: Optional[Path] = None) -> None:
             scope TEXT DEFAULT '',
             completed INTEGER NOT NULL DEFAULT 0,
             result_percentage REAL DEFAULT NULL,
+            vulcan_id TEXT,
+            source TEXT DEFAULT 'manual',
+            weight INTEGER DEFAULT 2,                  -- 3=Sprawdzian/Praca klasowa, 2=Kartkówka, 1=Minor
+            prep_lead_days INTEGER DEFAULT 4,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
         """
     )
+
+    # Idempotent additive migrations for existing school_exams tables
+    cursor.execute("PRAGMA table_info(school_exams)")
+    se_cols = [row[1] for row in cursor.fetchall()]
+    if "vulcan_id" not in se_cols:
+        cursor.execute("ALTER TABLE school_exams ADD COLUMN vulcan_id TEXT")
+    if "source" not in se_cols:
+        cursor.execute("ALTER TABLE school_exams ADD COLUMN source TEXT DEFAULT 'manual'")
+    if "weight" not in se_cols:
+        cursor.execute("ALTER TABLE school_exams ADD COLUMN weight INTEGER DEFAULT 2")
+    if "prep_lead_days" not in se_cols:
+        cursor.execute("ALTER TABLE school_exams ADD COLUMN prep_lead_days INTEGER DEFAULT 4")
 
     # 8. Execution Engine: Kill List & Metro Deliverable Progress (Harness 2.1)
     cursor.execute(
@@ -459,6 +475,69 @@ def init_db(db_path: Optional[Path] = None) -> None:
         ensure_sync_conflict_table(conn)
     except Exception as e:
         print(f"Warning: sync_conflicts table init notice: {e}")
+
+    # 14. Harness vNext Overhaul Tables (Anchors, Day Overrides, Weekly Quotas, Study Sessions)
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS weekly_anchors (
+            id TEXT PRIMARY KEY,
+            weekday INTEGER NOT NULL,                  -- 0=Monday .. 6=Sunday
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            is_fixed INTEGER DEFAULT 1,
+            notes TEXT DEFAULT ''
+        );
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS day_overrides (
+            date TEXT PRIMARY KEY,
+            day_mode TEXT NOT NULL DEFAULT 'normal',
+            available_minutes INTEGER,
+            blocked_from TEXT,
+            blocked_until TEXT,
+            focus_exam_id INTEGER,
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS weekly_quotas (
+            id TEXT PRIMARY KEY,
+            week_start TEXT NOT NULL,
+            key TEXT NOT NULL,
+            label TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            target_amount INTEGER NOT NULL,
+            completed_amount INTEGER DEFAULT 0,
+            priority INTEGER DEFAULT 2,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS study_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL,
+            category TEXT NOT NULL,
+            subject TEXT DEFAULT '',
+            title TEXT NOT NULL,
+            minutes INTEGER NOT NULL,
+            exam_id INTEGER,
+            deficit_id TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
 
     conn.commit()
     conn.close()

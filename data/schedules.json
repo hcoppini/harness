@@ -25,6 +25,26 @@
       "Thursday": 9,
       "Friday": 9,
       "Saturday": 9
+    },
+    "coding_studies": {
+      "id": "jetbrains_youth_coding_club",
+      "title": "JetBrains Youth Coding Club",
+      "weekly_minimum_hours": 1.0,
+      "topics_behind": 4,
+      "topic_release_cadence": "Weekly (every Thursday)",
+      "allocated_primary_block": {
+        "day": "Friday",
+        "time": "15:45 – 17:00",
+        "duration_minutes": 75,
+        "mode": "protected"
+      },
+      "optional_catchup_block": {
+        "day": "Saturday",
+        "time": "14:00 – 15:00",
+        "duration_minutes": 60,
+        "mode": "optional_catchup"
+      },
+      "strategy": "Burn down 4-topic backlog (1 past topic + 1 current weekly topic per sprint) while securing Semester 2 advancement (>=50% solved + TA interview)."
     }
   },
   "schedules": {
@@ -284,7 +304,7 @@
       "days": [
         "Friday"
       ],
-      "description": "School ends at 14:15. Max 90m wrap-up (Math Slice #4: 9 ex + JetBrains Club), then 100% free Friday evening.",
+      "description": "School ends at 14:15. Math Slice #4 (9 ex) + Dedicated 75m JetBrains Coding Studies (closing 4-topic backlog), then 100% free Friday evening.",
       "blocks": [
         {
           "time": "06:35 – 07:20",
@@ -299,21 +319,28 @@
           "type": "school"
         },
         {
-          "time": "14:30 – 16:00",
-          "focus": "SGH Library / Home: Math Slice #4 & JetBrains (90m)",
-          "activity": "Math Homework Slice #4 (9/40 exercises) + JetBrains Youth Coding Club / weekend triage.",
+          "time": "14:30 – 15:30",
+          "focus": "SGH Library / Home: Math Slice #4 (60m)",
+          "activity": "Math Homework Slice #4 (9/40 exercises) + upcoming test review.",
           "type": "deep_work",
           "math_exercises_target": 9
         },
         {
-          "time": "16:00 – 16:45",
+          "time": "15:45 – 17:00",
+          "focus": "Dedicated Coding Studies: JetBrains Youth Coding Club (75m)",
+          "activity": "75m protected coding session: JetBrains Youth Coding Club weekly contest & clearing the 4-topic deficit in C++/Python.",
+          "type": "deep_work",
+          "protected": true
+        },
+        {
+          "time": "17:00 – 17:45",
           "focus": "Commute Home & Chores",
           "activity": "40 min commute home, unpack for weekend.",
           "type": "chore"
         },
         {
-          "time": "16:45 – 22:45",
-          "focus": "Weekend Kickoff Free Time",
+          "time": "17:45 – 22:45",
+          "focus": "Weekend Kickoff Free Time (5h)",
           "activity": "Zero workouts. Guilt-free relaxation, gaming, friends, or optional sidequests.",
           "type": "rest"
         },
@@ -330,7 +357,7 @@
       "days": [
         "Saturday"
       ],
-      "description": "Optional 5k Zone 2 Run, then 90m morning closeout (Math Slice #5: final 9 ex -> 40/40 done + Material Deficit). Afternoon/night 100% free.",
+      "description": "Optional 5k Zone 2 Run, then 90m morning closeout (Math Slice #5: final 9 ex -> 40/40 done + Material Deficit). Afternoon/night 100% free (flexible catch-up buffer for JetBrains 4-topic deficit).",
       "blocks": [
         {
           "time": "09:30 – 10:15",
@@ -348,7 +375,7 @@
         {
           "time": "12:30 onwards",
           "focus": "100% Free Time",
-          "activity": "Entire afternoon and night completely open.",
+          "activity": "Entire afternoon and night completely open (flexible 1h catch-up buffer for JetBrains 4-topic deficit if desired).",
           "type": "rest"
         }
       ]

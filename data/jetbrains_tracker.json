@@ -1,0 +1,18 @@
+{
+  "status": "pending_admin",
+  "group_name": "Greek Letter Group (Pending Admin)",
+  "ta_name": "Assigned upon group join",
+  "current_topic": "Foundations & Codeforces Contest 1",
+  "current_contest": "Contest #1",
+  "codeforces_url": "https://codeforces.com/group/",
+  "lecture_url": "",
+  "release_date": "2026-11-19",
+  "deadline_date": "2026-12-03",
+  "problems_total": 6,
+  "problems_solved": 0,
+  "topics_behind": 4,
+  "weekly_hours_target": 1.0,
+  "new_topic_cadence": "Weekly (every Thursday)",
+  "interview_completed": false,
+  "notes": "Rules: New topic every Thursday. 2 weeks per contest. Solve >=50% + complete 1 TA interview to move to Semester 2. Backlog: 4 topics behind — 75m Friday session allocated in week plan."
+}

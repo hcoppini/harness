@@ -9,15 +9,24 @@ import os
 import threading
 os.environ["HARNESS_SERVER"] = "1"
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from flask import Flask, request, jsonify, send_from_directory, send_file
 
 # Initialize SQLite database on launch
-from app.db import init_db, ensure_db_and_data_files
+from app.db import init_db, ensure_db_and_data_files, get_connection
 from app.api import HarnessAPI
 from app.diagnostics import record_error, record_sync_result
-from app.services import sync_service
+from app.services import (
+    sync_service,
+    week_service,
+    homework_service,
+    vulcan_service,
+    leveling_service,
+    jetbrains_service,
+    tum_service,
+)
+from engine import capacity_planner
 
 # Ensure data directory, templates and DB exist before syncing
 try:
@@ -146,7 +155,7 @@ def add_cors_headers(response):
     else:
         response.headers["Access-Control-Allow-Origin"] = origin or "*"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Harness-Key"
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
@@ -1421,6 +1430,630 @@ def gcalendar_events_route():
             end_date=request.args.get("end_date"),
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Harness vNext REST API (/api/v2/*) — Capacity-First Planner & Honest TUM
+# ---------------------------------------------------------------------------
+
+_VALID_DEFICIT_STATUSES = {"open", "active", "resolved"}
+
+
+def _resolve_v2_date(raw_date=None) -> str:
+    """Validates and normalizes YYYY-MM-DD date inputs, defaulting to today."""
+    if raw_date is None or not str(raw_date).strip():
+        return datetime.now().strftime("%Y-%m-%d")
+    clean = str(raw_date).strip()[:10]
+    datetime.strptime(clean, "%Y-%m-%d")
+    return clean
+
+
+def _v2_list_deficits(status=None):
+    fn = getattr(leveling_service, "list_material_deficits", leveling_service.get_material_deficit)
+    return fn(status=status)
+
+
+def _v2_update_deficit(deficit_id: str, updates: dict):
+    if list(updates.keys()) == ["status"] and hasattr(leveling_service, "set_material_deficit_status"):
+        return leveling_service.set_material_deficit_status(deficit_id, updates["status"])
+
+    conn = get_connection()
+    try:
+        leveling_service.ensure_material_deficit_table(conn)
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM material_deficit WHERE id = ?", (deficit_id,)).fetchone()
+        if not row:
+            return None
+        clauses, params = [], []
+        for field in ("status", "subject", "topic", "priority", "source_note"):
+            if field in updates and updates[field] is not None:
+                val = int(updates[field]) if field == "priority" else str(updates[field]).strip()
+                clauses.append(f"{field} = ?")
+                params.append(val)
+        if clauses:
+            clauses.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(deficit_id)
+            cur.execute(f"UPDATE material_deficit SET {', '.join(clauses)} WHERE id = ?", params)
+            conn.commit()
+        updated = dict(cur.execute("SELECT * FROM material_deficit WHERE id = ?", (deficit_id,)).fetchone())
+        updated["mastered"] = updated.get("status") == "resolved"
+        return updated
+    finally:
+        conn.close()
+
+
+def _build_v2_tum_scoreboard(date_iso=None) -> dict:
+    """Builds the honest TUM Campus Heilbronn 2028 scoreboard from SQLite."""
+    ref_date = _resolve_v2_date(date_iso)
+    week_start = week_service.get_week_start(ref_date)
+    week_end = (datetime.strptime(week_start, "%Y-%m-%d").date() + timedelta(days=6)).strftime("%Y-%m-%d")
+
+    conn = get_connection()
+    try:
+        overview = tum_service.get_tum_overview(conn=conn)
+        subject_gpas = capacity_planner._load_subject_gpas(conn)
+        leveling_service.ensure_material_deficit_table(conn)
+        open_catchup = int(
+            conn.execute("SELECT COUNT(*) FROM material_deficit WHERE status IN ('open', 'active')").fetchone()[0]
+        )
+        grade_entries_count = int(conn.execute("SELECT COUNT(*) FROM tum_grade_entries").fetchone()[0])
+        sessions = week_service.get_study_sessions(week_start, week_end, conn=conn)
+    finally:
+        conn.close()
+
+    by_category = {}
+    total_minutes = 0
+    for s in sessions:
+        mins = int(s.get("minutes") or 0)
+        total_minutes += mins
+        cat = s.get("category") or "other"
+        by_category[cat] = round(by_category.get(cat, 0.0) + mins / 60.0, 2)
+
+    matura_items = overview.get("matura") or []
+    matura_readiness = {
+        "items": matura_items,
+        "avg_current_pct": round(
+            sum(float(m.get("current_mock_percentage") or 0.0) for m in matura_items) / len(matura_items), 1
+        ) if matura_items else 0.0,
+        "avg_target_pct": round(
+            sum(float(m.get("target_percentage") or 0.0) for m in matura_items) / len(matura_items), 1
+        ) if matura_items else 0.0,
+        "math_r": next((m for m in matura_items if "matematyka rozszerzona" in m.get("subject", "").lower()), None),
+        "cs_r": next((m for m in matura_items if "informatyka rozszerzona" in m.get("subject", "").lower()), None),
+    }
+
+    lang_items = overview.get("language") or []
+    completed_levels = [l["level"] for l in lang_items if l.get("status") == "completed"]
+    in_progress_levels = [l["level"] for l in lang_items if l.get("status") == "in_progress"]
+    current_level = in_progress_levels[-1] if in_progress_levels else (completed_levels[-1] if completed_levels else "A1")
+    german_readiness = {
+        "levels": lang_items,
+        "completed_levels": completed_levels,
+        "in_progress_levels": in_progress_levels,
+        "current_level": current_level,
+        "target_level": "B2",
+        "completed_count": len(completed_levels),
+        "total_levels": len(lang_items),
+    }
+
+    bav = overview.get("bavarian_assessment") or {}
+    jb_status = jetbrains_service.get_jetbrains_status()
+    return {
+        "target_program": overview.get("target_program"),
+        "overall_gpa": overview.get("overall_gpa", 0.0),
+        "grades_under_four": overview.get("grades_under_four", 0),
+        "bavarian_score": bav.get("german_gpa"),
+        "stage1_points": bav.get("total_tum_points"),
+        "bavarian_assessment": bav,
+        "subject_gpas": subject_gpas,
+        "semester_gpas": overview.get("semester_gpas", {}),
+        "semesters": overview.get("semesters", {}),
+        "matura": matura_items,
+        "matura_readiness": matura_readiness,
+        "language": lang_items,
+        "german_readiness": german_readiness,
+        "open_catchup_debt_count": open_catchup,
+        "jetbrains_topics_behind": int(jb_status.get("topics_behind") or 0),
+        "week_start": week_start,
+        "week_end": week_end,
+        "weekly_study_minutes": total_minutes,
+        "weekly_study_hours": round(total_minutes / 60.0, 2),
+        "study_hours_by_category": by_category,
+        "grade_entries_count": grade_entries_count,
+        "key_requirements": overview.get("key_requirements", []),
+    }
+
+
+@app.route("/api/v2/today", methods=["GET"])
+def v2_get_today():
+    try:
+        date_iso = _resolve_v2_date(request.args.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date format; expected YYYY-MM-DD"}), 400
+    plan = capacity_planner.build_today_plan(date_iso)
+    plan["vulcan_status"] = vulcan_service.get_vulcan_status()
+    return jsonify(plan), 200
+
+
+@app.route("/api/v2/week", methods=["GET"])
+def v2_get_week():
+    try:
+        date_iso = _resolve_v2_date(request.args.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date format; expected YYYY-MM-DD"}), 400
+    return jsonify(capacity_planner.build_week_plan(date_iso)), 200
+
+
+@app.route("/api/v2/day-override", methods=["POST"])
+def v2_day_override():
+    payload = request.get_json(silent=True) or {}
+    if not payload.get("date"):
+        return jsonify({"error": "date is required"}), 400
+    try:
+        date_iso = _resolve_v2_date(payload.get("date"))
+        if payload.get("clear"):
+            week_service.clear_day_override(date_iso)
+        else:
+            week_service.set_day_override(
+                date_iso=date_iso,
+                day_mode=payload.get("day_mode", "normal"),
+                available_minutes=payload.get("available_minutes"),
+                blocked_from=payload.get("blocked_from"),
+                blocked_until=payload.get("blocked_until"),
+                focus_exam_id=payload.get("focus_exam_id"),
+                note=payload.get("note", ""),
+            )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    _schedule_background_sync()
+    return jsonify(capacity_planner.build_week_plan(date_iso)), 200
+
+
+@app.route("/api/v2/focus-exam", methods=["POST"])
+def v2_focus_exam():
+    payload = request.get_json(silent=True) or {}
+    try:
+        date_iso = _resolve_v2_date(payload.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date format; expected YYYY-MM-DD"}), 400
+
+    raw_exam_id = payload.get("exam_id")
+    exam_id = int(raw_exam_id) if raw_exam_id is not None and str(raw_exam_id).strip() != "" else None
+    week_service.set_study_focus_exam(date_iso, exam_id)
+    _schedule_background_sync()
+
+    plan = capacity_planner.build_today_plan(date_iso)
+    plan["vulcan_status"] = vulcan_service.get_vulcan_status()
+    return jsonify(plan), 200
+
+
+@app.route("/api/v2/anchors", methods=["GET", "POST"])
+def v2_anchors():
+    if request.method == "GET":
+        wd_param = request.args.get("weekday")
+        wd = int(wd_param) if wd_param is not None and wd_param.strip() != "" else None
+        anchors = week_service.get_weekly_anchors(weekday=wd)
+        return jsonify({"anchors": anchors}), 200
+
+    payload = request.get_json(silent=True) or {}
+    if payload.get("weekday") is None or not payload.get("start_time") or not payload.get("end_time") or not payload.get("title"):
+        return jsonify({"error": "weekday, start_time, end_time, and title are required"}), 400
+    try:
+        anchor = week_service.upsert_anchor(
+            weekday=int(payload["weekday"]),
+            start_time=str(payload["start_time"]),
+            end_time=str(payload["end_time"]),
+            title=str(payload["title"]),
+            category=str(payload.get("category", "custom")),
+            is_fixed=bool(payload.get("is_fixed", True)),
+            notes=str(payload.get("notes", "")),
+            anchor_id=payload.get("id") or payload.get("anchor_id"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    _schedule_background_sync()
+    status_code = 200 if (payload.get("id") or payload.get("anchor_id")) else 201
+    return jsonify({"anchor": anchor, "anchors": week_service.get_weekly_anchors()}), status_code
+
+
+@app.route("/api/v2/anchors/<anchor_id>", methods=["DELETE"])
+def v2_delete_anchor(anchor_id):
+    deleted = week_service.delete_anchor(anchor_id)
+    if not deleted:
+        return jsonify({"success": False, "error": "Anchor not found"}), 404
+    _schedule_background_sync()
+    return jsonify({"success": True, "deleted_id": anchor_id, "anchors": week_service.get_weekly_anchors()}), 200
+
+
+@app.route("/api/v2/anchors/reset", methods=["POST"])
+def v2_reset_anchors():
+    anchors = week_service.reset_default_anchors()
+    _schedule_background_sync()
+    return jsonify({"success": True, "anchors": anchors}), 200
+
+
+@app.route("/api/v2/quotas/progress", methods=["POST"])
+def v2_quota_progress():
+    payload = request.get_json(silent=True) or {}
+    key = (payload.get("key") or "").strip()
+    if not key:
+        return jsonify({"error": "key is required"}), 400
+    try:
+        week_ref = _resolve_v2_date(payload.get("week_start") or payload.get("date"))
+        quota = week_service.update_quota_progress(
+            week_start=week_ref,
+            key=key,
+            delta=payload.get("delta"),
+            completed_amount=payload.get("completed_amount"),
+            target_amount=payload.get("target_amount"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    _schedule_background_sync()
+    week_plan = capacity_planner.build_week_plan(week_ref)
+    return jsonify({"quota": quota, "quotas": week_plan["quotas"], "week_plan": week_plan}), 200
+
+
+@app.route("/api/v2/study-sessions", methods=["POST"])
+def v2_log_study_session():
+    payload = request.get_json(silent=True) or {}
+    category = (payload.get("category") or "").strip()
+    title = (payload.get("title") or "").strip()
+    if not category or not title or payload.get("minutes") is None:
+        return jsonify({"error": "category, title, and minutes are required"}), 400
+    try:
+        date_iso = _resolve_v2_date(payload.get("date"))
+        minutes = max(0, int(payload["minutes"]))
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid date or minutes"}), 400
+
+    session = week_service.log_study_session(
+        date_iso=date_iso,
+        category=category,
+        title=title,
+        minutes=minutes,
+        subject=str(payload.get("subject", "")),
+        exam_id=payload.get("exam_id"),
+        deficit_id=payload.get("deficit_id"),
+    )
+
+    cat_map = {
+        "math_homework": "math_homework",
+        "coding_club": "coding_club",
+        "catchup_debt": "catchup_debt",
+        "german_vocab": "german_vocab",
+        "german": "german_vocab",
+    }
+    quota_key = (payload.get("quota_key") or cat_map.get(category) or "").strip()
+    updated_quota = None
+    if quota_key:
+        delta = payload.get("quota_delta")
+        if delta is None and payload.get("exercises") is not None:
+            delta = int(payload["exercises"])
+        elif delta is None and payload.get("increment_quota") is not False:
+            if quota_key in ("coding_club", "german_vocab") and minutes > 0:
+                delta = minutes
+            elif quota_key == "catchup_debt" and payload.get("increment_quota") is True:
+                delta = 1
+            elif quota_key == "math_homework" and payload.get("increment_quota") is True and minutes > 0:
+                delta = max(1, minutes // capacity_planner.MATH_MIN_PER_EX)
+        if delta is not None:
+            try:
+                updated_quota = week_service.update_quota_progress(date_iso, quota_key, delta=int(delta))
+            except ValueError:
+                updated_quota = None
+
+    _schedule_background_sync()
+    today_plan = capacity_planner.build_today_plan(date_iso)
+    return jsonify({"session": session, "updated_quota": updated_quota, "today_plan": today_plan}), 201
+
+
+@app.route("/api/v2/exams", methods=["GET", "POST"])
+def v2_exams():
+    if request.method == "GET":
+        inc = str(request.args.get("include_completed", "")).strip().lower() in ("1", "true", "yes")
+        return jsonify({
+            "exams": homework_service.list_exams(include_completed=inc),
+            "vulcan_status": vulcan_service.get_vulcan_status(),
+        }), 200
+
+    payload = request.get_json(silent=True) or {}
+    subject = (payload.get("subject") or "").strip()
+    title = (payload.get("title") or "").strip()
+    if not subject or not title or not payload.get("exam_date"):
+        return jsonify({"error": "subject, title, and exam_date are required"}), 400
+    try:
+        exam_date = _resolve_v2_date(payload.get("exam_date"))
+    except ValueError:
+        return jsonify({"error": "Invalid exam_date; expected YYYY-MM-DD"}), 400
+
+    exam = homework_service.create_manual_exam(
+        subject=subject,
+        title=title,
+        exam_date=exam_date,
+        scope=str(payload.get("scope", "")),
+        weight=int(payload.get("weight", 2)),
+        prep_lead_days=payload.get("prep_lead_days"),
+    )
+    _schedule_background_sync()
+    return jsonify({"exam": exam, "exams": homework_service.list_exams()}), 201
+
+
+@app.route("/api/v2/exams/<int:exam_id>", methods=["PATCH", "DELETE"])
+def v2_exam_detail(exam_id: int):
+    if request.method == "DELETE":
+        deleted = homework_service.delete_exam(exam_id)
+        if not deleted:
+            return jsonify({"success": False, "error": "Exam not found"}), 404
+        _schedule_background_sync()
+        return jsonify({"success": True, "deleted_id": exam_id, "exams": homework_service.list_exams()}), 200
+
+    payload = request.get_json(silent=True) or {}
+    exam_date = payload.get("exam_date")
+    if exam_date is not None:
+        try:
+            exam_date = _resolve_v2_date(exam_date)
+        except ValueError:
+            return jsonify({"error": "Invalid exam_date; expected YYYY-MM-DD"}), 400
+
+    updated = homework_service.update_exam(
+        exam_id=exam_id,
+        subject=payload.get("subject"),
+        title=payload.get("title"),
+        exam_date=exam_date,
+        scope=payload.get("scope"),
+        weight=payload.get("weight"),
+        prep_lead_days=payload.get("prep_lead_days"),
+        completed=payload.get("completed"),
+    )
+    if updated is None:
+        return jsonify({"error": "Exam not found"}), 404
+    _schedule_background_sync()
+    return jsonify({"exam": updated, "exams": homework_service.list_exams()}), 200
+
+
+@app.route("/api/v2/exams/sync", methods=["POST"])
+def v2_exams_sync():
+    payload = request.get_json(silent=True) or {}
+    client_date = None
+    if payload.get("date"):
+        try:
+            client_date = _resolve_v2_date(payload.get("date"))
+        except ValueError:
+            return jsonify({"error": "Invalid date; expected YYYY-MM-DD"}), 400
+    sync_res = vulcan_service.sync_vulcan_data(client_date=client_date, force_refresh=True)
+    _schedule_background_sync()
+    return jsonify({
+        "sync_result": sync_res,
+        "vulcan_status": vulcan_service.get_vulcan_status(),
+        "exams": homework_service.list_exams(),
+    }), 200
+
+
+@app.route("/api/v2/exams/connect", methods=["POST"])
+def v2_exams_connect():
+    payload = request.get_json(silent=True) or {}
+    token = (payload.get("token") or payload.get("token_input") or "").strip()
+    if not token:
+        return jsonify({"success": False, "error": "token is required"}), 400
+    res = vulcan_service.register_eduvulcan_device(token)
+    _schedule_background_sync()
+    code = 200 if res.get("success") else 400
+    return jsonify({
+        **res,
+        "vulcan_status": vulcan_service.get_vulcan_status(),
+        "exams": homework_service.list_exams(),
+    }), code
+
+
+@app.route("/api/v2/catchup", methods=["GET", "POST"])
+def v2_catchup():
+    if request.method == "GET":
+        status_filter = request.args.get("status")
+        deficits = _v2_list_deficits(status=status_filter)
+        return jsonify({
+            "deficits": deficits,
+            "open_count": sum(1 for d in deficits if d.get("status") in ("open", "active")),
+            "jetbrains": jetbrains_service.get_jetbrains_status(),
+        }), 200
+
+    payload = request.get_json(silent=True) or {}
+    subject = (payload.get("subject") or "").strip()
+    topic = (payload.get("topic") or "").strip()
+    if not subject or not topic:
+        return jsonify({"error": "subject and topic are required"}), 400
+
+    upsert_fn = getattr(leveling_service, "upsert_material_deficit", leveling_service.add_material_deficit)
+    item = upsert_fn(
+        subject=subject,
+        topic=topic,
+        priority=payload.get("priority", 2),
+        source_note=payload.get("source_note", ""),
+        item_id=payload.get("id"),
+    )
+    req_status = (payload.get("status") or "").strip().lower()
+    if req_status:
+        if req_status not in _VALID_DEFICIT_STATUSES:
+            return jsonify({"error": f"Invalid status '{req_status}'"}), 400
+        if req_status != item.get("status"):
+            item = _v2_update_deficit(item["id"], {"status": req_status}) or item
+
+    _schedule_background_sync()
+    return jsonify({"item": item, "deficits": _v2_list_deficits()}), 201
+
+
+@app.route("/api/v2/catchup/<deficit_id>", methods=["PATCH", "DELETE"])
+def v2_catchup_detail(deficit_id: str):
+    if request.method == "DELETE":
+        if hasattr(leveling_service, "delete_material_deficit"):
+            deleted = leveling_service.delete_material_deficit(deficit_id)
+        else:
+            conn = get_connection()
+            try:
+                leveling_service.ensure_material_deficit_table(conn)
+                cur = conn.execute("DELETE FROM material_deficit WHERE id = ?", (deficit_id,))
+                conn.commit()
+                deleted = cur.rowcount > 0
+            finally:
+                conn.close()
+        if not deleted:
+            return jsonify({"success": False, "error": "Deficit item not found"}), 404
+        _schedule_background_sync()
+        return jsonify({"success": True, "deleted_id": deficit_id, "deficits": _v2_list_deficits()}), 200
+
+    payload = request.get_json(silent=True) or {}
+    if payload.get("toggle") or not payload:
+        res = leveling_service.toggle_material_deficit(deficit_id)
+        if not res.get("success"):
+            return jsonify({"error": res.get("error", "Deficit item not found")}), 404
+        _schedule_background_sync()
+        return jsonify({"item": res["item"], "deficits": _v2_list_deficits()}), 200
+
+    updates = {}
+    if "status" in payload and payload["status"] is not None:
+        st = str(payload["status"]).strip().lower()
+        if st not in _VALID_DEFICIT_STATUSES:
+            return jsonify({"error": f"Invalid status '{st}'"}), 400
+        updates["status"] = st
+    for field in ("subject", "topic", "priority", "source_note"):
+        if field in payload and payload[field] is not None:
+            updates[field] = payload[field]
+
+    updated = _v2_update_deficit(deficit_id, updates)
+    if updated is None:
+        return jsonify({"error": "Deficit item not found"}), 404
+    _schedule_background_sync()
+    return jsonify({"item": updated, "deficits": _v2_list_deficits()}), 200
+
+
+@app.route("/api/v2/catchup/jetbrains", methods=["POST"])
+def v2_catchup_jetbrains():
+    payload = request.get_json(silent=True) or {}
+    current = jetbrains_service.get_jetbrains_status()
+    updates = {}
+
+    if payload.get("topics_behind") is not None:
+        updates["topics_behind"] = max(0, int(payload["topics_behind"]))
+    elif payload.get("delta_topics") is not None:
+        updates["topics_behind"] = max(0, int(current.get("topics_behind", 0)) + int(payload["delta_topics"]))
+    elif (
+        payload.get("problems_solved") is None
+        and payload.get("delta_problems") is None
+        and payload.get("interview_completed") is None
+        and payload.get("log_minutes") is None
+    ):
+        updates["topics_behind"] = max(0, int(current.get("topics_behind", 0)) - 1)
+
+    if payload.get("problems_solved") is not None:
+        updates["problems_solved"] = max(0, int(payload["problems_solved"]))
+    elif payload.get("delta_problems") is not None:
+        updates["problems_solved"] = max(0, int(current.get("problems_solved", 0)) + int(payload["delta_problems"]))
+
+    if payload.get("interview_completed") is not None:
+        updates["interview_completed"] = bool(payload["interview_completed"])
+
+    jb = jetbrains_service.update_jetbrains_status(updates) if updates else current
+
+    session = None
+    quota = None
+    if payload.get("log_minutes") is not None and int(payload["log_minutes"]) > 0:
+        try:
+            date_iso = _resolve_v2_date(payload.get("date"))
+        except ValueError:
+            return jsonify({"error": "Invalid date; expected YYYY-MM-DD"}), 400
+        mins = int(payload["log_minutes"])
+        session = week_service.log_study_session(
+            date_iso=date_iso,
+            category="coding_club",
+            title=str(payload.get("title") or f"JetBrains Coding Club ({mins}m)"),
+            minutes=mins,
+            subject="Informatyka",
+        )
+        quota = week_service.update_quota_progress(date_iso, "coding_club", delta=mins)
+
+    _schedule_background_sync()
+    resp = {"jetbrains": jb}
+    if session is not None:
+        resp["session"] = session
+    if quota is not None:
+        resp["updated_quota"] = quota
+    return jsonify(resp), 200
+
+
+@app.route("/api/v2/tum", methods=["GET"])
+def v2_tum_scoreboard():
+    try:
+        date_iso = _resolve_v2_date(request.args.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date; expected YYYY-MM-DD"}), 400
+    return jsonify(_build_v2_tum_scoreboard(date_iso)), 200
+
+
+@app.route("/api/v2/tum/update", methods=["POST"])
+def v2_tum_update():
+    payload = request.get_json(silent=True) or {}
+    try:
+        date_iso = _resolve_v2_date(payload.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date; expected YYYY-MM-DD"}), 400
+
+    conn = get_connection()
+    try:
+        tum_service.seed_tum_data_if_empty(conn)
+
+        if payload.get("matura_id") is not None and payload.get("current_mock_percentage") is not None:
+            tum_service.update_matura(
+                int(payload["matura_id"]),
+                float(payload["current_mock_percentage"]),
+                notes=payload.get("notes"),
+                conn=conn,
+            )
+        for item in payload.get("matura_updates") or []:
+            mid = item.get("matura_id") or item.get("id")
+            if mid is not None and item.get("current_mock_percentage") is not None:
+                tum_service.update_matura(
+                    int(mid),
+                    float(item["current_mock_percentage"]),
+                    notes=item.get("notes"),
+                    conn=conn,
+                )
+
+        lang_level = payload.get("language_level") or payload.get("level")
+        if lang_level and payload.get("status"):
+            tum_service.update_language_status(str(lang_level).strip(), str(payload["status"]).strip(), conn=conn)
+
+        if isinstance(payload.get("grade_entry"), dict):
+            ge = payload["grade_entry"]
+            tum_service.add_grade_entry(
+                subject=ge.get("subject", ""),
+                semester=int(ge.get("semester", 1)),
+                raw_input=str(ge.get("raw_input", "")),
+                weight=float(ge.get("weight", 1.0)),
+                category=str(ge.get("category", "Grade")),
+                description=str(ge.get("description", "")),
+                date_str=ge.get("date"),
+                conn=conn,
+            )
+
+        if payload.get("delete_grade_entry_id") is not None:
+            tum_service.delete_grade_entry(int(payload["delete_grade_entry_id"]), conn=conn)
+
+        if payload.get("grade_id") is not None:
+            tum_service.update_grade(
+                int(payload["grade_id"]),
+                payload.get("actual_grade"),
+                percentage=payload.get("percentage"),
+                notes=payload.get("notes"),
+                conn=conn,
+            )
+    finally:
+        conn.close()
+
+    _schedule_background_sync()
+    return jsonify(_build_v2_tum_scoreboard(date_iso)), 200
 
 
 if __name__ == "__main__":

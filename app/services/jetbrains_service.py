@@ -27,6 +27,9 @@ DEFAULT_TRACKER_DATA: Dict[str, Any] = {
     "deadline_date": "2026-12-03",
     "problems_total": 6,
     "problems_solved": 0,
+    "topics_behind": 4,
+    "weekly_hours_target": 1.0,
+    "new_topic_cadence": "Weekly (every Thursday)",
     "interview_completed": False,
     "notes": "Rules: New topic every Thursday. 2 weeks per contest. Solve >=50% + complete 1 TA interview to move to Semester 2.",
 }
@@ -87,6 +90,9 @@ def get_jetbrains_status(ref_date: Optional[date] = None) -> Dict[str, Any]:
     data["days_left"] = days_left
     data["penalty_active"] = penalty_active
     data["is_semester_2_eligible"] = meets_problem_quota and interview_done
+    data["topics_behind"] = int(data.get("topics_behind", 4))
+    data["weekly_hours_target"] = float(data.get("weekly_hours_target", 1.0))
+    data["new_topic_cadence"] = str(data.get("new_topic_cadence", "Weekly (every Thursday)"))
 
     return data
 
@@ -116,3 +122,14 @@ def set_problems_solved(count: int) -> Dict[str, Any]:
 def toggle_interview(completed: bool) -> Dict[str, Any]:
     """Toggles solution interview completion."""
     return update_jetbrains_status({"interview_completed": bool(completed)})
+
+
+def set_topics_behind(count: int) -> Dict[str, Any]:
+    """Updates the number of topics behind on JetBrains Youth Coding Club."""
+    return update_jetbrains_status({"topics_behind": max(0, int(count))})
+
+
+def set_weekly_hours_target(hours: float) -> Dict[str, Any]:
+    """Updates the weekly study hours target for coding studies."""
+    return update_jetbrains_status({"weekly_hours_target": max(0.5, float(hours))})
+

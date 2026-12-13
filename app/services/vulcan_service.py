@@ -317,7 +317,7 @@ def make_hebe_request(
                             # Token invalid / expired reported in Vulcan status
                             cfg = get_vulcan_config()
                             cfg["session_expired"] = True
-                            cfg["last_error"] = "API DISCONNECTED: MANUAL ENTRY REQUIRED"
+                            cfg["last_error"] = "API DISCONNECTED: RECONNECT VULCAN"
                             save_vulcan_config(cfg)
                             return {"error": "token_expired", "code": 401}
                     return data
@@ -325,7 +325,7 @@ def make_hebe_request(
             if he.code in (401, 403):
                 cfg = get_vulcan_config()
                 cfg["session_expired"] = True
-                cfg["last_error"] = "API DISCONNECTED: MANUAL ENTRY REQUIRED"
+                cfg["last_error"] = "API DISCONNECTED: RECONNECT VULCAN"
                 save_vulcan_config(cfg)
                 return {"error": "token_expired", "code": he.code}
             continue
@@ -435,6 +435,8 @@ def register_eduvulcan_device(raw_token_input: str) -> Dict[str, Any]:
     cfg = get_vulcan_config()
     cfg["enabled"] = True
     cfg["demo_mode"] = False
+    cfg["session_expired"] = False
+    cfg["last_error"] = ""
     cfg["student_symbol"] = tenant
     cfg["student_name"] = student_name
     cfg["token"] = token
@@ -466,20 +468,33 @@ def register_eduvulcan_device(raw_token_input: str) -> Dict[str, Any]:
 
 
 def get_vulcan_status() -> Dict[str, Any]:
-    """Returns the current connection status, mode, and student metadata."""
+    """Returns the current connection status, mode, staleness, and student metadata."""
     cfg = get_vulcan_config()
     is_live = not cfg.get("demo_mode", True) and cfg.get("registered_device") is not None
     is_expired = bool(cfg.get("session_expired", False))
+    connected = is_live and not is_expired
     reg = cfg.get("registered_device") or {}
+
+    last_synced_at = cfg.get("last_synced_at")
+    is_stale = True
+    if last_synced_at:
+        try:
+            last_dt = datetime.fromisoformat(str(last_synced_at).replace("Z", ""))
+            is_stale = (datetime.now() - last_dt).total_seconds() > 24 * 3600
+        except Exception:
+            is_stale = True
+
     return {
-        "is_connected": is_live and not is_expired,
+        "connected": connected,
+        "is_connected": connected,
         "session_expired": is_expired,
         "mode": "live_expired" if is_expired else ("live" if is_live else "demo_tm1"),
         "status": "token_expired" if is_expired else ("connected" if is_live else "simulator"),
-        "alarm_message": "API DISCONNECTED: MANUAL ENTRY REQUIRED" if is_expired else "",
+        "alarm_message": "API DISCONNECTED: RECONNECT VULCAN" if is_expired else "",
         "student_name": cfg.get("student_name", "Janek Smagieł" if not is_live else "Student"),
         "student_symbol": cfg.get("student_symbol", "Warszawa"),
-        "last_synced_at": cfg.get("last_synced_at"),
+        "last_synced_at": last_synced_at,
+        "is_stale": is_stale,
         "has_token": bool(cfg.get("token")),
         "school_name": reg.get("school_name", "TM1 Mechatroniczne" if not is_live else ""),
         "last_error": cfg.get("last_error", ""),
@@ -505,35 +520,16 @@ def add_manual_exam(
     weight: int = 2,
     conn: Optional[sqlite3.Connection] = None,
 ) -> Dict[str, Any]:
-    """Manually adds a school exam into SQLite and returns the inserted record."""
-    close_conn = False
-    if conn is None:
-        conn = get_connection()
-        close_conn = True
-
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO school_exams (subject, title, exam_date, scope, completed)
-        VALUES (?, ?, ?, ?, 0)
-        """,
-        (subject.strip(), title.strip(), exam_date.strip(), scope.strip()),
+    """Manually adds a school exam into SQLite via homework_service and returns the inserted record."""
+    from app.services import homework_service
+    return homework_service.create_manual_exam(
+        subject=subject,
+        title=title,
+        exam_date=exam_date,
+        scope=scope,
+        weight=weight,
+        conn=conn,
     )
-    new_id = cursor.lastrowid
-    conn.commit()
-
-    if close_conn:
-        conn.close()
-
-    return {
-        "id": new_id,
-        "subject": subject.strip(),
-        "title": title.strip(),
-        "exam_date": exam_date.strip(),
-        "scope": scope.strip(),
-        "weight": weight,
-        "completed": 0,
-    }
 
 
 def _get_demo_school_data(base_date_str: Optional[str] = None) -> Dict[str, Any]:
@@ -622,6 +618,39 @@ def _get_demo_school_data(base_date_str: Optional[str] = None) -> Dict[str, Any]
     }
 
 
+def _clean_vulcan_text(text: Optional[str]) -> str:
+    """Replaces CR/LF newlines with spaces and collapses consecutive whitespace."""
+    if not text:
+        return ""
+    cleaned = str(text).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _smart_truncate(text: str, max_len: int = 80) -> str:
+    """Truncates text up to max_len at a word boundary without cutting words in half."""
+    if len(text) <= max_len:
+        return text
+    limit = max_len - 3
+    prefix = text[:limit]
+    if len(text) > limit and not text[limit].isspace() and " " in prefix:
+        prefix = prefix.rsplit(" ", 1)[0].rstrip(" ,;:-")
+    else:
+        prefix = prefix.rstrip(" ,;:-")
+    if not prefix:
+        prefix = text[:limit].rstrip()
+    return f"{prefix}..."
+
+
+def _compute_exam_weight_and_lead(exam_type: str) -> Tuple[int, int]:
+    """Computes exam weight (3/2/1) and default prep_lead_days (6/3/1) from Vulcan exam type."""
+    low = (exam_type or "").lower()
+    if any(w in low for w in ("sprawdzian", "praca klasowa", "klasowa", "test", "poprawa")):
+        return 3, 6
+    if "kartkówk" in low or "kartkowk" in low:
+        return 2, 3
+    return 1, 1
+
+
 def _fetch_live_vulcan_payload(cfg: Dict[str, Any], target_date: str) -> Optional[Dict[str, Any]]:
     """Polls real registered HebeCE endpoints for exams, homework, and grades."""
     reg = cfg.get("registered_device")
@@ -646,50 +675,96 @@ def _fetch_live_vulcan_payload(cfg: Dict[str, Any], target_date: str) -> Optiona
     d_from = (curr_dt - timedelta(days=14)).strftime("%Y-%m-%d")
     d_to = (curr_dt + timedelta(days=60)).strftime("%Y-%m-%d")
 
-    # 1. Upcoming exams
-    exams_url = f"{rest_url}/mobile/exam/byPupil?pupilId={pupil_id}&dateFrom={d_from}&dateTo={d_to}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
-    raw_exams = make_hebe_request("GET", exams_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+    def _is_token_expired_resp(resp: Any) -> bool:
+        return isinstance(resp, dict) and resp.get("error") == "token_expired"
 
-    # 2. Homework
-    hw_url = f"{rest_url}/mobile/homework/byPupil?pupilId={pupil_id}&dateFrom={d_from}&dateTo={d_to}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
-    raw_hw = make_hebe_request("GET", hw_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+    try:
+        # 1. Upcoming exams
+        exams_url = f"{rest_url}/mobile/exam/byPupil?pupilId={pupil_id}&dateFrom={d_from}&dateTo={d_to}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
+        raw_exams = make_hebe_request("GET", exams_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+        if _is_token_expired_resp(raw_exams):
+            return {"error": "token_expired", "code": 401}
 
-    # 3. Grades
-    raw_grades = None
-    if unit_id and period_id:
-        grades_url = f"{rest_url}/mobile/grade/byPupil?unitId={unit_id}&pupilId={pupil_id}&periodId={period_id}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
-        raw_grades = make_hebe_request("GET", grades_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+        # 2. Homework
+        hw_url = f"{rest_url}/mobile/homework/byPupil?pupilId={pupil_id}&dateFrom={d_from}&dateTo={d_to}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
+        raw_hw = make_hebe_request("GET", hw_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+        if _is_token_expired_resp(raw_hw):
+            return {"error": "token_expired", "code": 401}
+
+        # 3. Grades
+        raw_grades = None
+        if unit_id and period_id:
+            grades_url = f"{rest_url}/mobile/grade/byPupil?unitId={unit_id}&pupilId={pupil_id}&periodId={period_id}&lastSyncDate=1970-01-01%2001:00:00&lastId=-2147483648&pageSize=500"
+            raw_grades = make_hebe_request("GET", grades_url, None, fp, pk, pupil_id=pupil_id, timeout=12)
+            if _is_token_expired_resp(raw_grades):
+                return {"error": "token_expired", "code": 401}
+    except Exception as exc:
+        try:
+            from app.diagnostics import record_error
+            record_error("vulcan_service", str(exc), exc)
+        except Exception:
+            pass
+        return None
 
     normalized_exams = []
-    if isinstance(raw_exams, list):
+    exams_ok = isinstance(raw_exams, list)
+    if exams_ok:
         for e in raw_exams:
-            subj = e.get("Subject", {}).get("Name", "General") if isinstance(e.get("Subject"), dict) else "General"
-            e_type = e.get("Type", "Sprawdzian")
-            content = e.get("Content", "")
-            dl_val = e.get("DeadlineAt") or (e.get("Deadline", {}).get("Date") if isinstance(e.get("Deadline"), dict) else e.get("Deadline")) or e.get("DateAt") or target_date
-            deadline = str(dl_val)[:10]
-            weight = 3 if any(w in e_type.lower() for w in ["sprawdzian", "klasowa", "praca"]) else (2 if "kartkówka" in e_type.lower() else 1)
+            if not isinstance(e, dict):
+                continue
+            dl_val = (
+                e.get("DeadlineAt")
+                or (e.get("Deadline", {}).get("Date") if isinstance(e.get("Deadline"), dict) else e.get("Deadline"))
+                or e.get("DateAt")
+            )
+            deadline = str(dl_val or "").strip()[:10]
+            try:
+                datetime.strptime(deadline, "%Y-%m-%d")
+            except (ValueError, TypeError):
+                continue
+
+            raw_subj = e.get("Subject", {}).get("Name", "General") if isinstance(e.get("Subject"), dict) else "General"
+            subj = normalize_subject_name(raw_subj)
+            e_type = _clean_vulcan_text(e.get("Type") or "Sprawdzian") or "Sprawdzian"
+            content = _clean_vulcan_text(e.get("Content") or "")
+            raw_title = f"{e_type}: {content}" if content else e_type
+            title = _smart_truncate(raw_title, max_len=80)
+            vulcan_id = str(e.get("Id") or e.get("Key") or "").strip()
+            weight, prep_lead_days = _compute_exam_weight_and_lead(e_type)
             normalized_exams.append({
+                "vulcan_id": vulcan_id,
                 "subject": subj,
-                "title": f"{e_type}: {content[:40]}" if content else e_type,
+                "title": title,
                 "exam_date": deadline,
                 "scope": content,
                 "weight": weight,
+                "prep_lead_days": prep_lead_days,
             })
 
     normalized_hw = []
     today_iso = curr_dt.strftime("%Y-%m-%d")
     if isinstance(raw_hw, list):
         for h in raw_hw:
-            subj = h.get("Subject", {}).get("Name", "General") if isinstance(h.get("Subject"), dict) else "General"
-            content = h.get("Content", "Zadanie domowe")
-            dl_val = h.get("DeadlineAt") or (h.get("Deadline", {}).get("Date") if isinstance(h.get("Deadline"), dict) else h.get("Deadline")) or h.get("DateAt") or target_date
-            deadline = str(dl_val)[:10]
+            if not isinstance(h, dict):
+                continue
+            dl_val = (
+                h.get("DeadlineAt")
+                or (h.get("Deadline", {}).get("Date") if isinstance(h.get("Deadline"), dict) else h.get("Deadline"))
+                or h.get("DateAt")
+            )
+            deadline = str(dl_val or "").strip()[:10]
+            try:
+                datetime.strptime(deadline, "%Y-%m-%d")
+            except (ValueError, TypeError):
+                continue
             if deadline < today_iso:
                 continue  # Deadline reached, skip obsolete overdue homework
+            raw_subj = h.get("Subject", {}).get("Name", "General") if isinstance(h.get("Subject"), dict) else "General"
+            subj = normalize_subject_name(raw_subj)
+            content = _clean_vulcan_text(h.get("Content") or "Zadanie domowe") or "Zadanie domowe"
             normalized_hw.append({
                 "subject": subj,
-                "title": content[:70],
+                "title": _smart_truncate(content, max_len=80),
                 "due_date": deadline,
                 "priority": 1,
                 "notes": content,
@@ -730,12 +805,13 @@ def _fetch_live_vulcan_payload(cfg: Dict[str, Any], target_date: str) -> Optiona
                 "date": g_date,
             })
 
-    # If at least one live endpoint returned a response, consider sync successful (even if 0 items)
-    if raw_exams is not None or raw_hw is not None or raw_grades is not None:
+    # If at least one live endpoint returned a valid list response, consider sync successful
+    if isinstance(raw_exams, list) or isinstance(raw_hw, list) or isinstance(raw_grades, list):
         return {
             "exams": normalized_exams,
             "homework": normalized_hw,
             "grades": normalized_grades,
+            "exams_ok": exams_ok,
         }
     return None
 
@@ -765,18 +841,32 @@ def sync_vulcan_data(
     if is_live:
         try:
             payload = _fetch_live_vulcan_payload(cfg, target_date)
-        except Exception:
+        except Exception as exc:
+            try:
+                from app.diagnostics import record_error
+                record_error("vulcan_service", str(exc), exc)
+            except Exception:
+                pass
             payload = None
 
-    if is_live and (cfg.get("session_expired") or (isinstance(payload, dict) and payload.get("error") == "token_expired")):
+    is_token_expired = is_live and (
+        (isinstance(payload, dict) and payload.get("error") == "token_expired")
+        or (payload is None and bool(cfg.get("session_expired")))
+    )
+    if is_token_expired:
         cfg["session_expired"] = True
-        cfg["last_error"] = "API DISCONNECTED: MANUAL ENTRY REQUIRED"
+        cfg["last_error"] = "API DISCONNECTED: RECONNECT VULCAN"
         save_vulcan_config(cfg)
+        try:
+            from app.diagnostics import record_error
+            record_error("vulcan_service", "API DISCONNECTED: RECONNECT VULCAN")
+        except Exception:
+            pass
         return {
             "status": "token_expired",
-            "message": "API DISCONNECTED: MANUAL ENTRY REQUIRED",
-            "error": "API DISCONNECTED: MANUAL ENTRY REQUIRED",
-            "alarm_message": "API DISCONNECTED: MANUAL ENTRY REQUIRED",
+            "message": "API DISCONNECTED: RECONNECT VULCAN",
+            "error": "API DISCONNECTED: RECONNECT VULCAN",
+            "alarm_message": "API DISCONNECTED: RECONNECT VULCAN",
             "exams_synced": 0,
             "homework_synced": 0,
             "grades_synced": 0,
@@ -818,72 +908,156 @@ def sync_vulcan_data(
     hw_synced = 0
     grades_synced = 0
 
+    today_iso = target_date or datetime.now().strftime("%Y-%m-%d")
+
+    def _canon(txt: str) -> str:
+        return re.sub(r"[^\w]+", "", (txt or "").lower())
+
+    live_vulcan_ids = set()
+
     # 1. Merge upcoming exams
     for e in payload.get("exams", []):
         subj = e.get("subject", "General").strip()
         title = e.get("title", "Exam").strip()
-        exam_date = e.get("exam_date", target_date)
+        exam_date = str(e.get("exam_date", target_date)).strip()[:10]
         scope = e.get("scope", "")
         weight = int(e.get("weight", 2))
+        if "prep_lead_days" in e and e["prep_lead_days"] is not None:
+            prep_lead_days = int(e["prep_lead_days"])
+        else:
+            prep_lead_days = {3: 6, 2: 3, 1: 1}.get(weight, 3)
+        vulcan_id = str(e.get("vulcan_id") or "").strip()
+        if vulcan_id:
+            live_vulcan_ids.add(vulcan_id)
 
-        def _canon(txt: str) -> str:
-            return re.sub(r"[^\w]+", "", (txt or "").lower())
+        # 1a. Reconcile by vulcan_id first
+        if vulcan_id:
+            cursor.execute(
+                "SELECT id FROM school_exams WHERE vulcan_id = ? ORDER BY id ASC",
+                (vulcan_id,),
+            )
+            by_vid = cursor.fetchall()
+            if by_vid:
+                primary_id = by_vid[0]["id"]
+                cursor.execute(
+                    """
+                    UPDATE school_exams
+                    SET subject = ?, title = ?, exam_date = ?, scope = ?, weight = ?, prep_lead_days = ?, source = 'vulcan'
+                    WHERE id = ?
+                    """,
+                    (subj, title, exam_date, scope, weight, prep_lead_days, primary_id),
+                )
+                if len(by_vid) > 1:
+                    dup_ids = [r["id"] for r in by_vid[1:]]
+                    cursor.execute(f"DELETE FROM school_exams WHERE id IN ({','.join(['?']*len(dup_ids))})", dup_ids)
+                exams_synced += 1
+                continue
 
+        # 1b. Fall back to canonical (subject, title/scope) match on same exam_date
         canon_subj = _canon(subj)
         canon_title = _canon(title)
         canon_scope = _canon(scope)
         cursor.execute(
-            "SELECT id, subject, title, scope, exam_date FROM school_exams WHERE exam_date = ? ORDER BY id ASC",
+            "SELECT id, subject, title, scope, exam_date, vulcan_id FROM school_exams WHERE exam_date = ? ORDER BY id ASC",
             (exam_date,),
         )
         existing_exams = [
             r for r in cursor.fetchall()
-            if _canon(r["subject"]) == canon_subj and (
+            if (not vulcan_id or not r["vulcan_id"] or str(r["vulcan_id"]).strip() == vulcan_id)
+            and _canon(r["subject"]) == canon_subj
+            and (
                 _canon(r["title"]) == canon_title
                 or (canon_scope and _canon(r["scope"]) == canon_scope)
                 or (len(canon_title) >= 10 and (canon_title in _canon(r["title"]) or _canon(r["title"]) in canon_title))
             )
         ]
-        if not existing_exams:
-            # Check if the same exam was rescheduled in Vulcan (same subject + title/scope on another date)
-            cursor.execute(
-                "SELECT id, subject, title, scope, exam_date FROM school_exams WHERE completed = 0 ORDER BY id ASC"
-            )
-            rescheduled = [
-                r for r in cursor.fetchall()
-                if _canon(r["subject"]) == canon_subj and (
-                    (len(canon_title) >= 10 and _canon(r["title"]) == canon_title)
-                    or (len(canon_scope) >= 10 and _canon(r["scope"]) == canon_scope)
-                )
-            ]
-            if rescheduled:
-                primary_id = rescheduled[0]["id"]
-                cursor.execute(
-                    "UPDATE school_exams SET exam_date = ?, title = ?, scope = ? WHERE id = ?",
-                    (exam_date, title, scope, primary_id),
-                )
-                if len(rescheduled) > 1:
-                    dup_ids = [r["id"] for r in rescheduled[1:]]
-                    cursor.execute(f"DELETE FROM school_exams WHERE id IN ({','.join(['?']*len(dup_ids))})", dup_ids)
-                exams_synced += 1
-            else:
-                cursor.execute(
-                    """
-                    INSERT INTO school_exams (subject, title, exam_date, scope, completed)
-                    VALUES (?, ?, ?, ?, 0)
-                    """,
-                    (subj, title, exam_date, scope),
-                )
-                exams_synced += 1
-        else:
+        if existing_exams:
             primary_id = existing_exams[0]["id"]
-            cursor.execute("UPDATE school_exams SET scope = ? WHERE id = ?", (scope, primary_id))
+            cursor.execute(
+                """
+                UPDATE school_exams
+                SET subject = ?, title = ?, scope = ?, weight = ?, prep_lead_days = ?,
+                    source = 'vulcan',
+                    vulcan_id = COALESCE(NULLIF(?, ''), vulcan_id)
+                WHERE id = ?
+                """,
+                (subj, title, scope, weight, prep_lead_days, vulcan_id, primary_id),
+            )
             if len(existing_exams) > 1:
                 dup_ids = [r["id"] for r in existing_exams[1:]]
                 cursor.execute(f"DELETE FROM school_exams WHERE id IN ({','.join(['?']*len(dup_ids))})", dup_ids)
+            continue
+
+        # 1c. Check if the same exam was rescheduled in Vulcan (same subject + title/scope on another date)
+        cursor.execute(
+            "SELECT id, subject, title, scope, exam_date, vulcan_id FROM school_exams WHERE completed = 0 ORDER BY id ASC"
+        )
+        rescheduled = [
+            r for r in cursor.fetchall()
+            if (not vulcan_id or not r["vulcan_id"] or str(r["vulcan_id"]).strip() == vulcan_id)
+            and _canon(r["subject"]) == canon_subj
+            and (
+                (len(canon_title) >= 10 and _canon(r["title"]) == canon_title)
+                or (len(canon_scope) >= 10 and _canon(r["scope"]) == canon_scope)
+            )
+        ]
+        if rescheduled:
+            primary_id = rescheduled[0]["id"]
+            cursor.execute(
+                """
+                UPDATE school_exams
+                SET subject = ?, exam_date = ?, title = ?, scope = ?, weight = ?, prep_lead_days = ?,
+                    source = 'vulcan',
+                    vulcan_id = COALESCE(NULLIF(?, ''), vulcan_id)
+                WHERE id = ?
+                """,
+                (subj, exam_date, title, scope, weight, prep_lead_days, vulcan_id, primary_id),
+            )
+            if len(rescheduled) > 1:
+                dup_ids = [r["id"] for r in rescheduled[1:]]
+                cursor.execute(f"DELETE FROM school_exams WHERE id IN ({','.join(['?']*len(dup_ids))})", dup_ids)
+            exams_synced += 1
+        else:
+            cursor.execute(
+                """
+                INSERT INTO school_exams (subject, title, exam_date, scope, completed, vulcan_id, source, weight, prep_lead_days)
+                VALUES (?, ?, ?, ?, 0, ?, 'vulcan', ?, ?)
+                """,
+                (subj, title, exam_date, scope, vulcan_id or None, weight, prep_lead_days),
+            )
+            exams_synced += 1
+
+    # Auto-close past exams
+    cursor.execute(
+        "UPDATE school_exams SET completed = 1 WHERE substr(trim(exam_date), 1, 10) < ? AND completed = 0",
+        (today_iso,),
+    )
+
+    # Reconcile deleted future Vulcan exams (never touch source='manual')
+    if is_live and isinstance(payload.get("exams"), list) and payload.get("exams_ok", True):
+        cursor.execute(
+            """
+            SELECT id, vulcan_id FROM school_exams
+            WHERE source = 'vulcan'
+              AND substr(trim(exam_date), 1, 10) >= ?
+              AND completed = 0
+              AND vulcan_id IS NOT NULL
+              AND vulcan_id != ''
+            """,
+            (today_iso,),
+        )
+        stale_ids = [
+            r["id"]
+            for r in cursor.fetchall()
+            if str(r["vulcan_id"]).strip() not in live_vulcan_ids
+        ]
+        if stale_ids:
+            cursor.execute(
+                f"DELETE FROM school_exams WHERE id IN ({','.join(['?']*len(stale_ids))})",
+                stale_ids,
+            )
 
     # 2. Merge homework items (and auto-prune any whose deadline has passed)
-    today_iso = target_date or datetime.now().strftime("%Y-%m-%d")
     cursor.execute("DELETE FROM homework_items WHERE due_date < ?", (today_iso,))
 
     for h in payload.get("homework", []):

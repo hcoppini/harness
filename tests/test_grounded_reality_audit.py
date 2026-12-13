@@ -41,6 +41,11 @@ def test_boxing_reduced_to_two_days_a_week():
     assert fri_has_boxing is False, "Friday boxing must be removed to cap boxing at 2x/week"
     assert "Coding & Weekend Kickoff" in sched_fri["name"] or "Friday" in sched_fri["name"]
 
+    # Friday has dedicated Coding block (at least 60 min)
+    coding_block = next((b for b in sched_fri["blocks"] if "Coding Studies" in b.get("focus", "") or "JetBrains" in b.get("focus", "")), None)
+    assert coding_block is not None, "Friday must contain a dedicated Coding Studies block"
+    assert "15:45 – 17:00" in coding_block["time"] or "75m" in coding_block["focus"] or "60m" in coding_block["focus"]
+
     # Verify total boxing sessions across all weekdays == 2
     weekday_dates = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]
     boxing_days = 0

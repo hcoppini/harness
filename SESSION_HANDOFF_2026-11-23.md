@@ -16,11 +16,16 @@ Use this file to resume seamlessly on **any device or AI session** without re-ex
   - **Monday `15:00 – 16:00`**: Online Matura Math Class #1 (Home, protected `type="class"`) — direct commute home from `14:15` school, meal/prep `16:00–17:15`, **Boxing `17:20` untouched**.
   - **Tuesday `19:00 – 20:00`**: Online Math Class #2 (Home, protected `type="class"`).
 - **Weekly Math Homework Commitment (`40 exercises/week` = 20 Mon + 20 Tue)** split across `Tue–Sat` in `data/schedules.json`:
-  - **Tue `18:15 – 18:55`**: 5 exercises
+  - **Tue `15:00 – 16:00`**: 5 exercises
   - **Wed `15:15 – 16:15`**: 8 exercises
   - **Thu `14:30 – 16:00`**: 9 exercises
-  - **Fri `14:30 – 16:00`**: 9 exercises
+  - **Fri `14:30 – 15:30`**: 9 exercises
   - **Sat `11:00 – 12:30`**: 9 exercises → **40/40 closed before Monday**
+- **JetBrains Youth Coding Club & Dedicated Coding Studies (`>= 1h/week`)**:
+  - **Status**: 4 topics behind on Semester 1 curriculum.
+  - **Cadence**: New topic drops every Thursday (Codeforces contests, 2-week penalty window).
+  - **Allocated Study Block (Protected)**: **Friday `15:45 – 17:00` (75m)** dedicated to coding studies & burning down the 4-topic deficit unassisted in PyCharm (`C:\Users\heito\Desktop\Coding Club`).
+  - **Catch-up Buffer**: Saturday afternoon (`14:00 – 15:00` optional buffer) to clear 1 past topic + 1 weekly contest set per sprint.
 - **Training Cadence (4x/wk)**:
   - **Boxing (2x)**: Mon `17:20`, Wed `17:20`
   - **Gym (2x)**: Tue `15:30 – 16:40` (Day 1: Posterior Chain), Thu `17:45 – 18:45` (Day 2: Unilateral & Pull)

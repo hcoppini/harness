@@ -737,6 +737,33 @@ window.Dashboard = {
       }
     }
 
+    const backlogBadge = document.getElementById("jbBacklogBadge");
+    if (backlogBadge) {
+      const behind = parseInt(jb.topics_behind || 0, 10);
+      if (behind > 0) {
+        backlogBadge.style.display = "inline-flex";
+        backlogBadge.textContent = `${behind} TOPIC${behind === 1 ? "" : "S"} BEHIND • 1H+/WK ALLOCATED`;
+        backlogBadge.title = `${behind} topics behind on JetBrains Youth Coding Club. Dedicated 75m Friday session (15:45-17:00) allocated.`;
+      } else {
+        backlogBadge.style.display = "none";
+      }
+    }
+
+    const catchupBtn = document.getElementById("jbCatchupTopicBtn");
+    if (catchupBtn) {
+      const behind = parseInt(jb.topics_behind || 0, 10);
+      catchupBtn.style.display = behind > 0 ? "inline-flex" : "none";
+    }
+
+    const notesEl = document.getElementById("jbTopicNotes");
+    if (notesEl) {
+      const behind = parseInt(jb.topics_behind || 0, 10);
+      const behindNotice = behind > 0 
+        ? `<div style="margin-top: 4px; color: var(--color-rose, #ef4444); font-weight: 600;">[Backlog: ${behind} topics behind • Friday 15:45 (75m) + weekend buffer allocated in Week Plan]</div>` 
+        : "";
+      notesEl.innerHTML = `Rule: New topic every Thursday (2-week solve window). Advance to Sem 2 requires: <strong style="color: var(--text-primary);">≥50% solved problems</strong> + <strong style="color: var(--text-primary);">1 TA Solution Interview</strong>.${behindNotice}`;
+    }
+
     const countdown = document.getElementById("jbDeadlineCountdown");
     if (countdown) {
       if (jb.penalty_active) {
@@ -818,6 +845,20 @@ window.Dashboard = {
       }
     } catch (e) {
       console.error("Error updating JetBrains solved count:", e);
+    }
+  },
+
+  async adjustJetBrainsBacklog(delta) {
+    if (!this.jbData) return;
+    const current = parseInt(this.jbData.topics_behind || 0, 10);
+    const nextCount = Math.max(0, current + delta);
+    try {
+      if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.set_jetbrains_topics_behind === "function") {
+        await window.pywebview.api.set_jetbrains_topics_behind(nextCount);
+        await this.renderJetBrains();
+      }
+    } catch (e) {
+      console.error("Error updating JetBrains topics behind count:", e);
     }
   },
 

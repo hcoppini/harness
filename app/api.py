@@ -1092,6 +1092,18 @@ class HarnessAPI:
         self._trigger_auto_sync()
         return res
 
+    def set_jetbrains_topics_behind(self, count: int) -> Dict[str, Any]:
+        from app.services import jetbrains_service
+        res = jetbrains_service.set_topics_behind(count)
+        self._trigger_auto_sync()
+        return res
+
+    def set_jetbrains_weekly_hours_target(self, hours: float) -> Dict[str, Any]:
+        from app.services import jetbrains_service
+        res = jetbrains_service.set_weekly_hours_target(hours)
+        self._trigger_auto_sync()
+        return res
+
     # --- Google Calendar Bidirectional Sync & Conflict Optimization ---
 
     _gcal_debounce_timer = None

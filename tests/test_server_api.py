@@ -289,7 +289,7 @@ def test_static_routes_and_vercel_entrypoint(client):
     assert res_phone.status_code == 200
     phone_html = res_phone.get_data(as_text=True)
     assert "mobileBottomNav" in phone_html
-    assert "HarnessApp" in phone_html
+    assert "js/v2/app.js" in phone_html
 
     # Test PWA Icon endpoints
     res_apple_icon = client.get("/apple-touch-icon.png")
@@ -304,25 +304,22 @@ def test_static_routes_and_vercel_entrypoint(client):
 
 
 def test_mobile_companion_assets_and_tabs(client):
-    # Verify mobile endpoint serves unified full-featured executive OS
+    # Verify mobile endpoint serves unified clean-slate 4-view Execution OS v2
     res_mobile = client.get("/mobile")
     assert res_mobile.status_code == 200
     html = res_mobile.get_data(as_text=True)
-    assert "view-dashboard" in html
     assert "view-today" in html
+    assert "view-week" in html
+    assert "view-exams" in html
     assert "view-tum" in html
-    assert "view-projects" in html
-    assert "view-body" in html
-    assert "view-knowledge" in html
     assert "mobileBottomNav" in html
-    assert "killListDrawer" in html
 
-    # Verify CSS includes editorial design system tokens and mobile dock
+    # Verify CSS includes v2 obsidian design system tokens and mobile dock
     res_css = client.get("/css/app.css")
     assert res_css.status_code == 200
     css = res_css.get_data(as_text=True)
-    assert "--accent-lavender" in css
     assert "--bg-canvas" in css
+    assert ".mobile-bottom-nav" in css
     assert "mobile-bottom-nav" in css
 
 
@@ -606,7 +603,7 @@ def test_vulcan_status_and_manual_exam_endpoints(client, tmp_path, monkeypatch):
     )
     assert res_manual.status_code == 200
     ex = res_manual.get_json()
-    assert ex["subject"] == "Informatyka R"
+    assert ex["subject"] == "Informatyka"
     assert ex["title"] == "Sprawdzian: Drzewa BST"
     assert ex["id"] is not None
 
