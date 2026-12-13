@@ -1,17 +1,17 @@
 /**
- * Harness Execution OS v2 — Core Router, State Store, Toasts & Keyboard Shortcuts
+ * Harness Execution OS v3 — Core Router, State Store, Toasts & Keyboard Shortcuts
  */
 (function (global) {
   "use strict";
 
-  const VALID_VIEWS = ["today", "week", "exams", "tum"];
+  const VALID_VIEWS = ["hub", "today", "week", "longrun", "logs"];
   const DAY_MODES = [
-    { key: "normal", label: "Normal", hint: "Default day capacity" },
+    { key: "normal", label: "Standard", hint: "Default day capacity" },
     { key: "outing", label: "Outing", hint: "30m light" },
     { key: "party_late", label: "Party/Late", hint: "20m minimal" },
     { key: "compromised", label: "Compromised", hint: "25m low energy" },
-    { key: "exam_crunch", label: "Exam Crunch", hint: "135m surge" },
-    { key: "rest", label: "Rest", hint: "0m full recovery" },
+    { key: "exam_crunch", label: "Exam Defense", hint: "135m surge" },
+    { key: "rest", label: "Recovery", hint: "0m full recovery" },
   ];
 
   const CATEGORY_META = {
@@ -79,12 +79,22 @@
     });
   }
 
+  function formatCountdown(totalSeconds) {
+    const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+
   const state = {
-    activeView: "today",
+    activeView: "hub",
     selectedDate: localIsoDate(),
     weekDate: localIsoDate(),
+    hubPlan: null,
     todayPlan: null,
     weekPlan: null,
+    heatmapData: null,
+    metroData: null,
     anchors: [],
     examsData: null,
     catchupData: null,
@@ -109,66 +119,59 @@
     if (!status) return;
     state.vulcanStatus = status;
 
-    const sidebarPill = document.getElementById("sidebarVulcanPill");
-    const sidebarDot = document.getElementById("sidebarVulcanDot");
-    const sidebarText = document.getElementById("sidebarVulcanText");
-    const sidebarSub = document.getElementById("sidebarVulcanSub");
+    const btn = document.getElementById("topbarVulcanBtn");
+    if (!btn) return;
 
-    const mobilePill = document.getElementById("mobileVulcanPill");
-    const mobileDot = document.getElementById("mobileVulcanDot");
-    const mobileText = document.getElementById("mobileVulcanText");
-
-    let dotClass = "ok";
-    let label = "Vulcan Live";
-    let sub = status.last_synced_at ? `Synced ${formatTimestampShort(status.last_synced_at)}` : "Never synced";
-    let mobileLabel = "Vulcan";
-
+    let text = "Vulcan · Live";
     if (status.session_expired) {
-      dotClass = "expired";
-      label = "Vulcan Expired";
-      sub = "Reconnect token";
-      mobileLabel = "Vulcan Expired";
+      text = "Vulcan · Reconnect";
     } else if (status.mode === "demo_tm1") {
-      dotClass = status.is_stale ? "stale" : "ok";
-      label = "TM1 Demo Mode";
-      sub = status.last_synced_at ? `Synced ${formatTimestampShort(status.last_synced_at)}` : "Local simulator";
-      mobileLabel = "Demo";
+      text = "TM1 Demo";
     } else if (status.is_stale) {
-      dotClass = "stale";
-      label = "Vulcan Stale";
-      sub = status.last_synced_at ? `Last: ${formatTimestampShort(status.last_synced_at)}` : ">24h old";
-      mobileLabel = "Stale";
+      text = "Vulcan · Stale";
     }
 
-    if (sidebarPill) {
-      sidebarPill.classList.toggle("is-expired", Boolean(status.session_expired));
-      sidebarPill.classList.toggle("is-stale", Boolean(!status.session_expired && status.is_stale));
-    }
-    if (sidebarDot) sidebarDot.className = `status-dot ${dotClass}`;
-    if (sidebarText) sidebarText.textContent = label;
-    if (sidebarSub) sidebarSub.textContent = sub;
-
-    if (mobilePill) {
-      mobilePill.classList.toggle("is-expired", Boolean(status.session_expired));
-    }
-    if (mobileDot) mobileDot.className = `status-dot ${dotClass}`;
-    if (mobileText) mobileText.textContent = mobileLabel;
+    btn.textContent = text;
+    btn.classList.toggle("is-warn", Boolean(status.session_expired || status.is_stale));
+    btn.title = status.last_synced_at
+      ? `Last synced ${formatTimestampShort(status.last_synced_at)}`
+      : "Open Logs & Plans";
   }
 
   function getViewController(viewName) {
+    if (viewName === "hub") return global.HarnessHubView;
     if (viewName === "today") return global.HarnessTodayView;
     if (viewName === "week") return global.HarnessWeekView;
-    if (viewName === "exams") return global.HarnessExamsView;
-    if (viewName === "tum") return global.HarnessTumView;
+    if (viewName === "longrun") return global.HarnessLongRunView || global.HarnessTumView;
+    if (viewName === "logs") return global.HarnessLogsView;
     return null;
   }
 
+  function renderFallbackPanel(viewName) {
+    const panel = document.querySelector(`[data-view-panel="${viewName}"]`);
+    if (!panel || panel.innerHTML.trim() !== "") return;
+    const label = viewName === "longrun" ? "Long Run" : "Logs & Plans";
+    const phaseNote =
+      viewName === "longrun"
+        ? "Milestone roadmap and trajectory view will activate here."
+        : "Holiday exceptions, triage inbox, and full logs will activate here.";
+    panel.innerHTML = `
+      <div class="page-header">
+        <div class="page-title-group">
+          <h1 class="page-title">${escapeHtml(label)}</h1>
+          <p class="page-subtitle">${escapeHtml(phaseNote)}</p>
+        </div>
+        <button type="button" class="btn-elevated" data-jump-view="hub">Back to Hub</button>
+      </div>`;
+    panel.querySelector("[data-jump-view]")?.addEventListener("click", () => switchView("hub"));
+  }
+
   async function switchView(viewName, opts = {}) {
-    const target = VALID_VIEWS.includes(viewName) ? viewName : "today";
+    const target = VALID_VIEWS.includes(viewName) ? viewName : "hub";
     state.activeView = target;
 
     try {
-      localStorage.setItem("harness_v2_view", target);
+      localStorage.setItem("harness_v3_view", target);
     } catch (_) {}
 
     if (global.location && global.location.hash !== `#${target}`) {
@@ -185,13 +188,16 @@
       el.hidden = !isMatch;
     });
 
-    document.querySelectorAll(".nav-item, .mobile-nav-tab").forEach((btn) => {
+    document.querySelectorAll(".nav-tab, .mobile-nav-tab").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-view") === target);
     });
 
     const ctrl = getViewController(target);
     if (ctrl && typeof ctrl.load === "function" && !opts.skipLoad) {
       await ctrl.load();
+    }
+    if (target === "longrun" || target === "logs") {
+      renderFallbackPanel(target);
     }
   }
 
@@ -244,19 +250,19 @@
 
     const brand = document.querySelector("[data-nav-home]");
     if (brand) {
-      brand.addEventListener("click", () => switchView("today"));
+      brand.addEventListener("click", () => switchView("hub"));
       brand.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          switchView("today");
+          switchView("hub");
         }
       });
     }
 
-    const sidebarVulcan = document.getElementById("sidebarVulcanPill");
-    const mobileVulcan = document.getElementById("mobileVulcanPill");
-    if (sidebarVulcan) sidebarVulcan.addEventListener("click", () => switchView("exams"));
-    if (mobileVulcan) mobileVulcan.addEventListener("click", () => switchView("exams"));
+    const vulcanBtn = document.getElementById("topbarVulcanBtn");
+    if (vulcanBtn) {
+      vulcanBtn.addEventListener("click", () => switchView("logs"));
+    }
 
     const btnKey = document.getElementById("btnApiKeyModal");
     const btnCloseKey = document.getElementById("btnCloseApiKeyModal");
@@ -315,10 +321,11 @@
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.key === "1") return switchView("today");
-      if (e.key === "2") return switchView("week");
-      if (e.key === "3") return switchView("exams");
-      if (e.key === "4") return switchView("tum");
+      if (e.key === "1") return switchView("hub");
+      if (e.key === "2") return switchView("today");
+      if (e.key === "3") return switchView("week");
+      if (e.key === "4") return switchView("longrun");
+      if (e.key === "5") return switchView("logs");
       if (e.key === "r" || e.key === "R") return refreshActiveView();
       if (e.key === "Escape") return closeApiKeyModal();
 
@@ -361,10 +368,10 @@
     const h = (global.location.hash || "").replace("#", "").trim();
     if (VALID_VIEWS.includes(h)) return h;
     try {
-      const saved = localStorage.getItem("harness_v2_view");
+      const saved = localStorage.getItem("harness_v3_view");
       if (VALID_VIEWS.includes(saved)) return saved;
     } catch (_) {}
-    return "today";
+    return "hub";
   }
 
   async function init() {
@@ -374,6 +381,7 @@
   }
 
   global.HarnessApp = {
+    VALID_VIEWS,
     state,
     DAY_MODES,
     CATEGORY_META,
@@ -382,6 +390,7 @@
     formatPrettyDate,
     formatShortDate,
     formatTimestampShort,
+    formatCountdown,
     escapeHtml,
     showToast,
     updateVulcanIndicator,

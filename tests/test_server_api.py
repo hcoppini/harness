@@ -304,17 +304,18 @@ def test_static_routes_and_vercel_entrypoint(client):
 
 
 def test_mobile_companion_assets_and_tabs(client):
-    # Verify mobile endpoint serves unified clean-slate 4-view Execution OS v2
+    # Verify mobile endpoint serves unified 5-view Execution OS v3
     res_mobile = client.get("/mobile")
     assert res_mobile.status_code == 200
     html = res_mobile.get_data(as_text=True)
+    assert "view-hub" in html
     assert "view-today" in html
     assert "view-week" in html
-    assert "view-exams" in html
-    assert "view-tum" in html
+    assert "view-longrun" in html
+    assert "view-logs" in html
     assert "mobileBottomNav" in html
 
-    # Verify CSS includes v2 obsidian design system tokens and mobile dock
+    # Verify CSS includes v3 black/mint design system tokens and mobile dock
     res_css = client.get("/css/app.css")
     assert res_css.status_code == 200
     css = res_css.get_data(as_text=True)

@@ -1,7 +1,7 @@
 /**
- * View 4: TUM 2028 Reality Scoreboard (`js/v2/tum_view.js`)
- * Bavarian Formula Scoreboard, Core Pillars (Subject GPAs, Matura R, German A2->B2),
- * and Honest Weekly Reality (logged study minutes + catch-up debt open/resolved).
+ * View 4: Long Run — Roadmap, Trajectory & Milestones (`js/v2/tum_view.js`)
+ * Renders into #view-longrun.
+ * Fetches /api/v2/tum and /api/metro in parallel.
  */
 (function (global) {
   "use strict";
@@ -9,35 +9,38 @@
   const API = () => global.HarnessAPIv2;
   const App = () => global.HarnessApp;
 
+  let expandedStationId = null;
+  let logGradeOpen = false;
+
   function container() {
-    return document.getElementById("view-tum");
+    return document.getElementById("view-longrun");
   }
 
   async function load() {
     const el = container();
     if (!el) return;
-    if (!App().state.tumData) {
-      el.innerHTML = `<div class="card muted-text">Loading TUM 2028 reality scoreboard...</div>`;
+    if (!App().state.tumData || !App().state.metroData) {
+      el.innerHTML = `<div class="empty-line">Loading Long Run roadmap and trajectory...</div>`;
     }
     try {
       const refDate = App().localIsoDate();
-      const [tumRes, catchupRes] = await Promise.all([
+      const [tumRes, metroRes] = await Promise.all([
         API().getTumScoreboard(refDate),
-        API().getCatchup(),
+        API().getMetro(),
       ]);
       App().state.tumData = tumRes;
-      App().state.catchupData = catchupRes;
+      App().state.metroData = metroRes;
       render();
     } catch (err) {
       el.innerHTML = `
-        <div class="alert-banner danger">
+        <div class="inline-notice">
           <div>
-            <strong>Failed to load TUM Scoreboard</strong>
+            <strong>Failed to load Long Run</strong>
             <p class="muted-text">${App().escapeHtml(err.message || "API error")}</p>
           </div>
-          <button type="button" class="btn-ghost-sm" id="btnRetryTum">Retry</button>
+          <button type="button" class="btn-elevated" id="btnRetryLongRun">Retry</button>
         </div>`;
-      document.getElementById("btnRetryTum")?.addEventListener("click", load);
+      document.getElementById("btnRetryLongRun")?.addEventListener("click", load);
     }
   }
 
@@ -78,12 +81,12 @@
     const payload = {
       date: App().localIsoDate(),
       grade_entry: {
-        subject: form.querySelector("#tumGradeSubject").value.trim(),
-        semester: parseInt(form.querySelector("#tumGradeSemester").value, 10) || 1,
-        raw_input: form.querySelector("#tumGradeRaw").value.trim(),
-        weight: parseFloat(form.querySelector("#tumGradeWeight").value) || 1.0,
-        category: form.querySelector("#tumGradeCategory").value.trim() || "Grade",
-        description: form.querySelector("#tumGradeDesc").value.trim(),
+        subject: form.querySelector("#lrGradeSubject").value.trim(),
+        semester: parseInt(form.querySelector("#lrGradeSemester").value, 10) || 1,
+        raw_input: form.querySelector("#lrGradeRaw").value.trim(),
+        weight: parseFloat(form.querySelector("#lrGradeWeight").value) || 1.0,
+        category: form.querySelector("#lrGradeCategory").value.trim() || "Sprawdzian",
+        description: form.querySelector("#lrGradeDesc").value.trim(),
         date: App().localIsoDate(),
       },
     };
@@ -94,85 +97,162 @@
     try {
       const updated = await API().updateTum(payload);
       App().state.tumData = updated;
-      App().showToast("Logged grade & recalculated Bavarian score");
-      form.reset();
+      logGradeOpen = false;
+      App().showToast("Logged grade & updated trajectory");
       render();
     } catch (_) {}
+  }
+
+  function findStationStatus(station) {
+    const st = String(station.status || "").toLowerCase();
+    if (st === "completed") return "completed";
+    if (st === "active" || st === "in_progress") return "active";
+    return "upcoming";
+  }
+
+  function tumWeightLabel(subjectName) {
+    const s = String(subjectName || "").toLowerCase();
+    if (s.includes("matematyka")) return "2x TUM";
+    if (s.includes("informatyka")) return "2x TUM";
+    if (s.includes("angielski")) return "1x TUM";
+    return "GPA";
+  }
+
+  function formatStandingLabel(bav) {
+    const pts = Number(bav.total_tum_points ?? 0);
+    if (pts >= 88) return "Direct Admission Range (88+)";
+    if (pts >= 67) return "Aptitude Interview Range (67–87)";
+    return "Building Toward 67pt Interview Cutoff";
+  }
+
+  function computeSingleLever(t, bav) {
+    if (bav.primary_action) return bav.primary_action;
+    const gpas = Object.entries(t.subject_gpas || {});
+    if (gpas.length) {
+      const lowest = gpas.slice().sort((a, b) => Number(a[1]) - Number(b[1]))[0];
+      return `Raise ${lowest[0]} (currently ${Number(lowest[1]).toFixed(2)})`;
+    }
+    return "Prioritize Math Rozszerzona (2x) and CS (2x) coursework.";
   }
 
   function render() {
     const el = container();
     const t = App().state.tumData;
+    const metro = App().state.metroData;
     if (!el || !t) return;
 
     const { escapeHtml } = App();
     const bav = t.bavarian_assessment || {};
     const stage1 = Number(t.stage1_points ?? bav.total_tum_points ?? 0);
     const bavGrade = Number(t.bavarian_score ?? bav.german_gpa ?? 4.0);
-    const statusLevel = bav.status_level || "rejection";
-    const badgeClass =
-      statusLevel === "safe" ? "badge-emerald" : statusLevel === "interview" ? "badge-amber" : "badge-red";
-    const fillClass = statusLevel === "safe" ? "emerald" : statusLevel === "interview" ? "amber" : "red";
+    const overallGpa = Number(t.overall_gpa || 0);
+    const standingLine = formatStandingLabel(bav);
+    const singleLever = computeSingleLever(t, bav);
 
-    const subjectEntries = Object.entries(t.subject_gpas || {}).sort((a, b) => a[1] - b[1]);
-    const subjectRows = subjectEntries.length
-      ? subjectEntries
-          .map(([subj, avg]) => {
-            const val = Number(avg);
-            const vulnerable = val < 3.5;
-            const cls = val < 3.0 ? "badge-red" : vulnerable ? "badge-amber" : "badge-emerald";
+    // 1. Visual Milestone Roadmap
+    const stations = (metro && metro.stations) || [];
+    const completedCount = stations.filter((s) => findStationStatus(s) === "completed").length;
+
+    let lastPhase = "";
+    const roadmapHtml = stations.length
+      ? stations
+          .map((st) => {
+            const stStatus = findStationStatus(st);
+            const nodeCls =
+              stStatus === "completed"
+                ? "is-completed"
+                : stStatus === "active"
+                  ? "is-active"
+                  : "";
+            const isExpanded = expandedStationId === st.id;
+            const deliverables = st.deliverables || {};
+            const delivKeys = Object.keys(deliverables);
+            const completedKeys = new Set(st.completed_deliverables || []);
+            const counts = st.deliverable_counts || {};
+            const doneDelivCount = delivKeys.filter((k) => completedKeys.has(k)).length;
+
+            const showPhase = st.phase && st.phase !== lastPhase;
+            if (st.phase) lastPhase = st.phase;
+
+            const statusText =
+              stStatus === "completed"
+                ? "Completed"
+                : stStatus === "active"
+                  ? "Active"
+                  : "Upcoming";
+
+            const delivSummary = delivKeys.length
+              ? `${doneDelivCount}/${delivKeys.length} deliverables`
+              : "";
+
+            const expandedHtml = isExpanded
+              ? `
+                <div class="roadmap-deliverables">
+                  ${st.objective ? `<div class="muted-text">${escapeHtml(st.objective)}</div>` : ""}
+                  ${
+                    delivKeys.length
+                      ? delivKeys
+                          .map((k) => {
+                            const isDone = completedKeys.has(k);
+                            const c = counts[k];
+                            const progressNote = c
+                              ? `${c.count}/${c.total} ${c.unit || ""}`.trim()
+                              : isDone
+                                ? "Done"
+                                : "Open";
+                            return `
+                              <div class="row-between" style="align-items: baseline;">
+                                <div class="row-copy">
+                                  <div class="row-title" style="font-size: 13px;">${escapeHtml(k)}</div>
+                                  <div class="row-meta">${escapeHtml(deliverables[k])}</div>
+                                </div>
+                                <span class="mono muted-num" style="${isDone ? "color: var(--mint-bright);" : ""}">${escapeHtml(progressNote)}</span>
+                              </div>`;
+                          })
+                          .join("")
+                      : `<div class="muted-text">No deliverables listed.</div>`
+                  }
+                  ${
+                    st.next_action
+                      ? `<div class="quiet-footnote">Next move: ${escapeHtml(st.next_action)}</div>`
+                      : ""
+                  }
+                </div>`
+              : "";
+
             return `
-              <div class="row-between" style="padding: 7px 0; border-bottom: 1px solid var(--border);">
-                <div class="row-gap">
-                  <span>${escapeHtml(subj)}</span>
-                  ${vulnerable ? `<span class="badge badge-amber">Vulnerable</span>` : ""}
-                </div>
-                <span class="badge ${cls} mono">${val.toFixed(2)}</span>
+              <div class="roadmap-node ${nodeCls}">
+                ${showPhase ? `<div class="section-label roadmap-station-phase" style="margin-bottom: 4px;">${escapeHtml(st.phase)}</div>` : ""}
+                <button type="button" class="roadmap-station-btn" data-station-id="${escapeHtml(st.id)}" aria-expanded="${isExpanded}">
+                  <div>
+                    <span class="mono muted-num" style="margin-right: 10px;">${escapeHtml(st.month_label || st.date || "")}</span>
+                    <span class="roadmap-station-title">${escapeHtml(st.name || st.id)}</span>
+                  </div>
+                  <span class="mono muted-num" style="${stStatus === "completed" ? "color: var(--mint-bright);" : stStatus === "active" ? "color: var(--text-primary);" : ""}">
+                    ${escapeHtml([delivSummary, statusText].filter(Boolean).join(" · "))} ${isExpanded ? "▾" : "›"}
+                  </span>
+                </button>
+                ${expandedHtml}
               </div>`;
           })
           .join("")
-      : `<p class="muted-text">No grade entries recorded yet.</p>`;
+      : `<div class="empty-line">No roadmap milestones loaded.</div>`;
 
-    const maturaRows = (t.matura || [])
-      .map((m) => {
-        const cur = Number(m.current_mock_percentage || 0);
-        const tgt = Number(m.target_percentage || 90);
-        const pctWidth = tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : 0;
-        return `
-          <div class="card stack-xs" style="padding: 12px;">
-            <div class="row-between">
-              <strong style="font-size: 13.5px;">${escapeHtml(m.subject)}</strong>
-              <span class="mono" style="font-size: 12px;">Target: ${tgt}%</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill ${cur >= tgt ? "emerald" : "indigo"}" style="width: ${pctWidth}%;"></div>
-            </div>
-            <div class="row-between">
-              <span class="muted-text" style="font-size: 11.5px;">${escapeHtml(m.notes || "")}</span>
-              <div class="row-gap">
-                <input type="number" min="0" max="100" step="1" class="input mono" id="maturaInput_${m.id}" value="${cur}" style="width: 74px; padding: 4px 7px;">
-                <button type="button" class="btn-ghost-sm" data-save-matura="${m.id}">Save %</button>
-              </div>
-            </div>
-          </div>`;
-      })
-      .join("");
+    // 2. Trajectory & High-Leverage Lever
+    const stagePct = Math.min(100, Math.max(0, stage1));
+    const langList = t.language || [];
+    const currentGerman = (t.german_readiness && t.german_readiness.current_level) || "A2";
 
-    const langRows = (t.language || [])
+    const germanLadderHtml = langList
       .map((l) => {
         const st = l.status || "pending";
-        const stBadge = st === "completed" ? "badge-emerald" : st === "in_progress" ? "badge-indigo" : "";
         return `
-          <div class="row-between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
-            <div class="stack-xs" style="flex: 1;">
-              <div class="row-gap">
-                <strong class="mono">${escapeHtml(l.level)}</strong>
-                <span class="badge ${stBadge}">${escapeHtml(st.replace("_", " "))}</span>
-                <span class="muted-text mono" style="font-size: 11px;">Target ${escapeHtml(l.target_date || "")}</span>
-              </div>
-              <div class="muted-text" style="font-size: 12px;">${escapeHtml(l.milestone_description || "")}</div>
+          <div class="hairline-row">
+            <div class="row-copy">
+              <div class="row-title mono">German ${escapeHtml(l.level)} <span class="muted-num" style="margin-left: 8px;">Target ${escapeHtml(l.target_date || "")}</span></div>
+              <div class="row-meta">${escapeHtml(l.milestone_description || "")}</div>
             </div>
-            <select class="select" data-lang-level="${escapeHtml(l.level)}" style="width: 132px;">
+            <select class="select" data-lang-level="${escapeHtml(l.level)}" style="width: 136px;">
               <option value="pending" ${st === "pending" ? "selected" : ""}>pending</option>
               <option value="in_progress" ${st === "in_progress" ? "selected" : ""}>in_progress</option>
               <option value="completed" ${st === "completed" ? "selected" : ""}>completed</option>
@@ -181,142 +261,231 @@
       })
       .join("");
 
-    const deficits = (App().state.catchupData && App().state.catchupData.deficits) || [];
-    const openCount = deficits.length
-      ? deficits.filter((d) => d.status === "open" || d.status === "active").length
-      : Number(t.open_catchup_debt_count || 0);
-    const resolvedCount = deficits.filter((d) => d.status === "resolved").length;
+    // 3. Subject Ledger (Subjects + Matura targets)
+    const subjectEntries = Object.entries(t.subject_gpas || {}).sort((a, b) => a[1] - b[1]);
+    const subjectTargetMap = {};
+    Object.values(t.semesters || {}).forEach((semRows) => {
+      (semRows || []).forEach((row) => {
+        if (row.subject && row.target_grade && !subjectTargetMap[row.subject]) {
+          subjectTargetMap[row.subject] = Number(row.target_grade);
+        }
+      });
+    });
 
-    const byCatEntries = Object.entries(t.study_hours_by_category || {});
-    const catChips = byCatEntries.length
-      ? byCatEntries
-          .map(([cat, hrs]) => `<span class="badge mono">${escapeHtml(cat)}: ${hrs}h</span>`)
+    const subjectRowsHtml = subjectEntries.length
+      ? subjectEntries
+          .map(([subj, avg]) => {
+            const val = Number(avg);
+            const target = subjectTargetMap[subj];
+            const gapStr =
+              target !== undefined
+                ? val >= target
+                  ? "On target"
+                  : `${(target - val).toFixed(2)} gap`
+                : "—";
+            return `
+              <tr>
+                <td><strong>${escapeHtml(subj)}</strong></td>
+                <td class="mono muted-num">${escapeHtml(tumWeightLabel(subj))}</td>
+                <td class="mono" style="${val >= 4.5 ? "color: var(--mint-bright);" : "color: var(--text-primary);"}">${val.toFixed(2)}</td>
+                <td class="mono muted-num">${target !== undefined ? target.toFixed(1) : "—"}</td>
+                <td class="mono muted-num">${escapeHtml(gapStr)}</td>
+              </tr>`;
+          })
           .join("")
-      : `<span class="muted-text">No study sessions logged this week yet.</span>`;
+      : `<tr><td colspan="5" class="muted-text">No grades recorded yet.</td></tr>`;
+
+    const maturaRowsHtml = (t.matura || [])
+      .map((m) => {
+        const cur = Number(m.current_mock_percentage || 0);
+        const tgt = Number(m.target_percentage || 90);
+        const pctWidth = tgt > 0 ? Math.min(100, Math.round((cur / tgt) * 100)) : 0;
+        return `
+          <tr>
+            <td>
+              <div class="row-title">${escapeHtml(m.subject)}</div>
+              ${m.notes ? `<div class="row-meta">${escapeHtml(m.notes)}</div>` : ""}
+            </td>
+            <td style="min-width: 110px;">
+              <div class="hairline-track">
+                <div class="hairline-fill" style="width: ${pctWidth}%;"></div>
+              </div>
+            </td>
+            <td class="mono muted-num">${tgt}%</td>
+            <td>
+              <div class="row-end">
+                <input type="number" min="0" max="100" step="1" class="input mono input-compact" id="lrMaturaInput_${m.id}" value="${cur}">
+                <button type="button" class="btn-elevated btn-elevated-sm" data-save-matura="${m.id}">Save %</button>
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    const logGradeFormHtml = logGradeOpen
+      ? `
+        <form id="lrAddGradeForm" class="inline-form-strip">
+          <div class="grid-3">
+            <input type="text" id="lrGradeSubject" class="input" placeholder="Subject (e.g. Matematyka)" required>
+            <input type="text" id="lrGradeRaw" class="input mono" placeholder="Grade (e.g. 5, 4+, 3-)" required>
+            <input type="number" id="lrGradeWeight" class="input mono" step="0.5" min="0.5" value="2" placeholder="Weight">
+          </div>
+          <div class="grid-3">
+            <select id="lrGradeSemester" class="select">
+              <option value="1">Semester 1</option>
+              <option value="2">Semester 2</option>
+              <option value="3">Semester 3</option>
+              <option value="4">Semester 4</option>
+            </select>
+            <input type="text" id="lrGradeCategory" class="input" placeholder="Category" value="Sprawdzian">
+            <input type="text" id="lrGradeDesc" class="input" placeholder="Topic (optional)">
+          </div>
+          <div class="row-end">
+            <button type="button" class="btn-elevated btn-elevated-sm" id="btnCancelLogGrade">Cancel</button>
+            <button type="submit" class="btn-elevated-primary btn-elevated-sm">Save Grade</button>
+          </div>
+        </form>`
+      : "";
 
     el.innerHTML = `
-      <div class="page-header">
+      <header class="page-header">
         <div class="page-title-group">
-          <h1 class="page-title">TUM 2028 Reality Scoreboard</h1>
-          <p class="page-subtitle">${escapeHtml(t.target_program || "TUM Campus Heilbronn — Management & Data Science (B.Sc.)")}</p>
+          <h1 class="page-title">Long Run</h1>
+          <p class="page-subtitle">${escapeHtml(t.target_program || "TUM Campus Heilbronn — Management & Data Science (2028)")}</p>
         </div>
-        <span class="badge ${badgeClass}">${escapeHtml(bav.verdict || "Evaluating")}</span>
-      </div>
+        <span class="mono muted-num">${escapeHtml(standingLine)}</span>
+      </header>
 
-      <div class="tum-score-hero">
-        <div class="card-elevated stack-sm">
-          <span class="section-label">TUM Stage 1 Aptitude Score</span>
-          <div class="row-between">
-            <div class="big-metric">${stage1.toFixed(1)} <span style="font-size: 15px; color: var(--text-muted);">/ 100 pts</span></div>
-            <div class="stack-xs" style="text-align: right;">
-              <span class="mono" style="font-size: 13px;">Direct Admission: <strong>88 pts</strong> (${Number(bav.points_to_direct ?? 0).toFixed(1)} gap)</span>
-              <span class="mono" style="font-size: 12px; color: var(--text-secondary);">Interview Cutoff: <strong>67 pts</strong> (${Number(bav.points_to_interview ?? 0).toFixed(1)} gap)</span>
-            </div>
-          </div>
-          <div class="threshold-track">
-            <div class="progress-fill ${fillClass}" style="width: ${Math.min(100, Math.max(0, stage1))}%;"></div>
-            <div class="threshold-marker interview" style="left: 67%;" title="Interview Threshold: 67 pts"></div>
-            <div class="threshold-marker direct" style="left: 88%;" title="Direct Admission: 88 pts"></div>
-          </div>
-          <p class="muted-text">${escapeHtml(bav.distance_summary || "")}</p>
+      <section class="open-section" aria-label="Trajectory and High-Leverage Lever">
+        <div class="section-head">
+          <span class="section-label">Trajectory &amp; Standing</span>
+          <span class="mono muted-num">German ${escapeHtml(currentGerman)} &rarr; B2</span>
         </div>
 
-        <div class="card stack-sm">
-          <span class="section-label">Bavarian Formula Conversion</span>
-          <div class="row-between">
-            <div>
-              <div class="big-metric">${bavGrade.toFixed(2)}</div>
-              <div class="muted-text">German Grade (target &le; ${bav.target_german_gpa || 1.36})</div>
-            </div>
-            <div style="text-align: right;">
-              <div class="mono" style="font-size: 20px; font-weight: 700;">${Number(t.overall_gpa || 0).toFixed(2)}</div>
-              <div class="muted-text">Polish GPA (${t.grade_entries_count || 0} grades)</div>
-            </div>
+        <div class="trajectory-metrics">
+          <div class="trajectory-metric">
+            <span class="section-label">Polish GPA</span>
+            <div class="metric-value mono">${overallGpa.toFixed(2)}</div>
+            <span class="row-meta mono">${Number(t.grade_entries_count || 0)} grade entries</span>
           </div>
-          <div class="row-gap">
-            <span class="badge mono">Math (2x): ${Number(bav.math_pl || 0).toFixed(2)}</span>
-            <span class="badge mono">CS (2x): ${Number(bav.cs_pl || 0).toFixed(2)}</span>
-            <span class="badge mono">Eng (1x): ${Number(bav.lang_pl || 0).toFixed(2)}</span>
+          <div class="trajectory-metric">
+            <span class="section-label">German GPA (Bavarian)</span>
+            <div class="metric-value mono">${bavGrade.toFixed(2)}</div>
+            <span class="row-meta mono">Target &le; ${escapeHtml(String(bav.target_german_gpa || 1.36))}</span>
           </div>
-          <div class="muted-text" style="font-size: 12.5px;">Next lever: <strong>${escapeHtml(bav.primary_action || "")}</strong></div>
-        </div>
-      </div>
-
-      <div class="card stack-sm">
-        <div class="row-between">
-          <div>
-            <span class="section-label">Honest Weekly Reality (${escapeHtml(t.week_start || "")} &rarr; ${escapeHtml(t.week_end || "")})</span>
-            <div class="row-gap" style="margin-top: 6px;">
-              <span class="badge badge-indigo mono">${t.weekly_study_minutes || 0}m logged (${t.weekly_study_hours || 0}h)</span>
-              <span class="badge mono">Catch-Up Debt: ${openCount} open / ${resolvedCount} resolved</span>
-              <span class="badge mono">JetBrains: ${t.jetbrains_topics_behind ?? 0} topics behind</span>
+          <div class="trajectory-metric">
+            <span class="section-label">TUM Aptitude</span>
+            <div class="metric-value mono">${stage1.toFixed(1)} <span class="muted-num">/ 100</span></div>
+            <div class="hairline-track" style="margin-top: 6px;">
+              <div class="hairline-fill" style="width: ${stagePct}%;"></div>
             </div>
+            <span class="row-meta mono">Interview 67 &middot; Direct 88</span>
           </div>
         </div>
-        <div class="row-gap">${catChips}</div>
-      </div>
 
-      <div class="grid-2">
-        <div class="card stack-sm">
-          <div class="row-between">
-            <span class="section-label">Pillar 1 · Subject GPA Breakdown</span>
-            <span class="badge ${t.grades_under_four > 0 ? "badge-amber" : "badge-emerald"}">${t.grades_under_four || 0} below 4.0</span>
-          </div>
-          <div>${subjectRows}</div>
-          <form id="tumAddGradeForm" class="stack-xs" style="padding-top: 10px; border-top: 1px solid var(--border);">
-            <span class="section-label">+ Log New Grade</span>
-            <div class="grid-3">
-              <input type="text" id="tumGradeSubject" class="input" placeholder="Subject" required>
-              <input type="text" id="tumGradeRaw" class="input mono" placeholder="Grade (e.g. 5, 4+, 3-)" required>
-              <input type="number" id="tumGradeWeight" class="input mono" step="0.5" min="0.5" value="2" placeholder="Weight">
-            </div>
-            <div class="grid-3">
-              <select id="tumGradeSemester" class="select">
-                <option value="1">Sem 1</option>
-                <option value="2">Sem 2</option>
-                <option value="3">Sem 3</option>
-                <option value="4">Sem 4</option>
-              </select>
-              <input type="text" id="tumGradeCategory" class="input" placeholder="Sprawdzian / Kartkówka" value="Sprawdzian">
-              <input type="text" id="tumGradeDesc" class="input" placeholder="Topic (optional)">
-            </div>
-            <div class="row-end">
-              <button type="submit" class="btn-primary-sm">Log Grade</button>
-            </div>
-          </form>
+        <div class="lever-strip">
+          <span class="section-label" style="color: var(--mint-bright);">Highest-Leverage Lever</span>
+          <div class="row-title">${escapeHtml(singleLever)}</div>
+          <div class="row-meta mono">Math (2x): ${Number(bav.math_pl || 0).toFixed(2)} &middot; CS (2x): ${Number(bav.cs_pl || 0).toFixed(2)} &middot; English (1x): ${Number(bav.lang_pl || 0).toFixed(2)}</div>
         </div>
+      </section>
 
-        <div class="stack-md">
-          <div class="card stack-sm">
-            <span class="section-label">Pillar 2 · Matura Rozszerzona Targets</span>
-            <div class="stack-xs">${maturaRows}</div>
-          </div>
-
-          <div class="card stack-sm">
-            <div class="row-between">
-              <span class="section-label">Pillar 3 · German A2 &rarr; B2 Ladder</span>
-              <span class="badge badge-indigo mono">Current: ${escapeHtml((t.german_readiness && t.german_readiness.current_level) || "A2")}</span>
-            </div>
-            <div>${langRows}</div>
-          </div>
+      <section class="open-section hairline-top" aria-label="Visual Milestone Roadmap">
+        <div class="section-head">
+          <span class="section-label">Milestone Roadmap</span>
+          <span class="mono muted-num">${completedCount} / ${stations.length} stations completed</span>
         </div>
-      </div>
+        <div class="roadmap-timeline">${roadmapHtml}</div>
+      </section>
+
+      <section class="open-section hairline-top" aria-label="Subject Ledger">
+        <div class="section-head">
+          <span class="section-label">Subject Ledger</span>
+          <button type="button" class="btn-elevated btn-elevated-sm" id="btnToggleLogGrade">${logGradeOpen ? "Close" : "+ Log Grade"}</button>
+        </div>
+        ${logGradeFormHtml}
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Subject</th>
+                <th>TUM Weight</th>
+                <th>Current Avg</th>
+                <th>Target</th>
+                <th>Standing</th>
+              </tr>
+            </thead>
+            <tbody>${subjectRowsHtml}</tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="open-section hairline-top" aria-label="Matura Rozszerzona Targets">
+        <div class="section-head">
+          <span class="section-label">Matura Rozszerzona Targets</span>
+          <span class="mono muted-num">Mock % vs Target</span>
+        </div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Exam</th>
+                <th>Progress</th>
+                <th>Target</th>
+                <th>Mock %</th>
+              </tr>
+            </thead>
+            <tbody>${maturaRowsHtml}</tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="open-section hairline-top" aria-label="German A2 to B2 Ladder">
+        <div class="section-head">
+          <span class="section-label">German A2 &rarr; B2 Ladder</span>
+          <span class="mono muted-num">Current: ${escapeHtml(currentGerman)}</span>
+        </div>
+        <div class="hairline-list">${germanLadderHtml}</div>
+      </section>
     `;
 
-    document.getElementById("tumAddGradeForm")?.addEventListener("submit", handleAddGrade);
+    // Toggle station deliverables
+    el.querySelectorAll("[data-station-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sid = btn.getAttribute("data-station-id");
+        expandedStationId = expandedStationId === sid ? null : sid;
+        render();
+      });
+    });
+
+    // Log grade form
+    document.getElementById("btnToggleLogGrade")?.addEventListener("click", () => {
+      logGradeOpen = !logGradeOpen;
+      render();
+    });
+    document.getElementById("btnCancelLogGrade")?.addEventListener("click", () => {
+      logGradeOpen = false;
+      render();
+    });
+    document.getElementById("lrAddGradeForm")?.addEventListener("submit", handleAddGrade);
+
+    // Matura score updates
     el.querySelectorAll("[data-save-matura]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = parseInt(btn.getAttribute("data-save-matura"), 10);
-        const val = document.getElementById(`maturaInput_${id}`)?.value;
+        const val = document.getElementById(`lrMaturaInput_${id}`)?.value;
         handleSaveMatura(id, val);
       });
     });
+
+    // German status selector
     el.querySelectorAll("[data-lang-level]").forEach((sel) => {
-      sel.addEventListener("change", () =>
-        handleLanguageStatus(sel.getAttribute("data-lang-level"), sel.value)
-      );
+      sel.addEventListener("change", () => {
+        handleLanguageStatus(sel.getAttribute("data-lang-level"), sel.value);
+      });
     });
   }
 
-  global.HarnessTumView = { load, render };
+  global.HarnessLongRunView = { load, render };
+  global.HarnessTumView = global.HarnessLongRunView;
 })(typeof window !== "undefined" ? window : globalThis);

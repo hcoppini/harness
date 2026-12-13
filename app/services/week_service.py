@@ -660,3 +660,426 @@ def get_study_sessions(
     if close_conn:
         conn.close()
     return result
+
+
+EXCEPTION_KIND_TO_MODE: Dict[str, str] = {
+    "holiday": "rest",
+    "sick": "rest",
+    "travel": "outing",
+    "exam_crunch": "exam_crunch",
+}
+MAX_EXCEPTION_DAYS = 30
+REDISTRIBUTION_HORIZON_DAYS = 14
+REDISTRIBUTION_MAX_DAILY_MINUTES = 135
+
+
+def _minutes_to_heatmap_level(minutes: int) -> int:
+    if minutes <= 0:
+        return 0
+    if minutes < 30:
+        return 1
+    if minutes < 60:
+        return 2
+    if minutes < 120:
+        return 3
+    return 4
+
+
+def _estimate_legacy_block_minutes(completed_blocks: str) -> int:
+    tokens = [tok.strip() for tok in (completed_blocks or "").split(",") if tok.strip()]
+    total = 0
+    for tok in tokens:
+        total += 45 if tok.startswith("study_") else 10
+    return total
+
+
+def get_adherence_heatmap(
+    days: int = 112,
+    end_date: Optional[str] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Builds a GitHub-style adherence heatmap from study_sessions and daily_logs."""
+    num_days = max(1, min(366, int(days)))
+    if end_date and str(end_date).strip():
+        end_dt = datetime.strptime(str(end_date).strip()[:10], "%Y-%m-%d").date()
+    else:
+        end_dt = datetime.now().date()
+    start_dt = end_dt - timedelta(days=num_days - 1)
+    start_iso = start_dt.strftime("%Y-%m-%d")
+    end_iso = end_dt.strftime("%Y-%m-%d")
+
+    close_conn = False
+    if conn is None:
+        conn = get_connection()
+        close_conn = True
+
+    ensure_week_tables(conn)
+
+    sess_rows = conn.execute(
+        """
+        SELECT substr(trim(date), 1, 10) AS d,
+               COALESCE(SUM(minutes), 0) AS mins,
+               COUNT(*) AS cnt
+        FROM study_sessions
+        WHERE substr(trim(date), 1, 10) >= ? AND substr(trim(date), 1, 10) <= ?
+        GROUP BY d
+        """,
+        (start_iso, end_iso),
+    ).fetchall()
+    session_by_day: Dict[str, Dict[str, int]] = {
+        r["d"]: {"minutes": max(0, int(r["mins"] or 0)), "sessions": int(r["cnt"] or 0)}
+        for r in sess_rows
+    }
+
+    dl_by_day: Dict[str, int] = {}
+    has_daily_logs = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'daily_logs'"
+    ).fetchone()
+    if has_daily_logs:
+        dl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(daily_logs)").fetchall()}
+        select_cols = ["substr(trim(date), 1, 10) AS d"]
+        for col in ("study_hours", "deep_work_minutes", "completed_blocks"):
+            if col in dl_cols:
+                select_cols.append(col)
+        if len(select_cols) > 1:
+            dl_rows = conn.execute(
+                f"""
+                SELECT {', '.join(select_cols)}
+                FROM daily_logs
+                WHERE substr(trim(date), 1, 10) >= ? AND substr(trim(date), 1, 10) <= ?
+                """,
+                (start_iso, end_iso),
+            ).fetchall()
+            for r in dl_rows:
+                d_key = r["d"]
+                extra_mins = 0
+                if "study_hours" in dl_cols and r["study_hours"] is not None:
+                    extra_mins += max(0, round(float(r["study_hours"]) * 60))
+                if "deep_work_minutes" in dl_cols and r["deep_work_minutes"] is not None:
+                    extra_mins += max(0, int(r["deep_work_minutes"]))
+                if (
+                    extra_mins == 0
+                    and session_by_day.get(d_key, {}).get("minutes", 0) == 0
+                    and "completed_blocks" in dl_cols
+                    and r["completed_blocks"]
+                ):
+                    extra_mins += _estimate_legacy_block_minutes(r["completed_blocks"])
+                if extra_mins > 0:
+                    dl_by_day[d_key] = extra_mins
+
+    recent_rows = conn.execute(
+        "SELECT * FROM study_sessions ORDER BY substr(trim(date), 1, 10) DESC, id DESC LIMIT 15"
+    ).fetchall()
+    recent_sessions = [dict(r) for r in recent_rows]
+
+    if close_conn:
+        conn.close()
+
+    days_list: List[Dict[str, Any]] = []
+    total_minutes = 0
+    active_days = 0
+    for offset in range(num_days):
+        d_iso = (start_dt + timedelta(days=offset)).strftime("%Y-%m-%d")
+        sess_info = session_by_day.get(d_iso, {"minutes": 0, "sessions": 0})
+        mins = sess_info["minutes"] + dl_by_day.get(d_iso, 0)
+        if mins > 0:
+            active_days += 1
+        total_minutes += mins
+        days_list.append(
+            {
+                "date": d_iso,
+                "minutes": mins,
+                "level": _minutes_to_heatmap_level(mins),
+                "sessions": sess_info["sessions"],
+            }
+        )
+
+    streak = 0
+    idx = len(days_list) - 1
+    if idx >= 0 and days_list[idx]["minutes"] == 0:
+        idx -= 1
+    while idx >= 0 and days_list[idx]["minutes"] > 0:
+        streak += 1
+        idx -= 1
+
+    return {
+        "days": days_list,
+        "streak": streak,
+        "active_days": active_days,
+        "total_minutes": total_minutes,
+        "recent_sessions": recent_sessions,
+    }
+
+
+def _resolve_open_day_capacity(
+    weekday: int,
+    override: Optional[Dict[str, Any]],
+) -> Optional[int]:
+    """Returns current capacity for a candidate redistribution day, or None if compromised."""
+    if override:
+        mode = (override.get("day_mode") or "normal").strip().lower()
+        if mode in ("rest", "outing", "party_late", "compromised"):
+            return None
+        if override.get("available_minutes") is not None:
+            cap = int(override["available_minutes"])
+            return cap if cap > 0 else None
+        if DAY_MODE_CAPACITIES.get(mode) is not None:
+            return int(DAY_MODE_CAPACITIES[mode] or 0)
+    return DEFAULT_WEEKDAY_BASE_CAPACITY[weekday]
+
+
+def preview_schedule_exception(
+    start_date: str,
+    end_date: str,
+    kind: str,
+    note: str = "",
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Previews a multi-day schedule exception and redistributed open-day capacity."""
+    clean_kind = (kind or "").strip().lower()
+    if clean_kind not in EXCEPTION_KIND_TO_MODE:
+        raise ValueError(
+            f"Unsupported exception kind '{kind}'. Valid: {sorted(EXCEPTION_KIND_TO_MODE)}"
+        )
+
+    start_iso = str(start_date or "").strip()[:10]
+    end_iso = str(end_date or "").strip()[:10]
+    start_dt = datetime.strptime(start_iso, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_iso, "%Y-%m-%d").date()
+    if end_dt < start_dt:
+        raise ValueError("end_date must be >= start_date")
+
+    span_days = min(MAX_EXCEPTION_DAYS, (end_dt - start_dt).days + 1)
+    eff_end_dt = start_dt + timedelta(days=span_days - 1)
+    eff_end_iso = eff_end_dt.strftime("%Y-%m-%d")
+
+    day_mode = EXCEPTION_KIND_TO_MODE[clean_kind]
+    target_cap = int(DAY_MODE_CAPACITIES[day_mode] or 0)
+
+    affected_days: List[Dict[str, Any]] = []
+    paused_minutes = 0
+    for offset in range(span_days):
+        d = start_dt + timedelta(days=offset)
+        base_cap = DEFAULT_WEEKDAY_BASE_CAPACITY[d.weekday()]
+        paused = max(0, base_cap - target_cap)
+        paused_minutes += paused
+        affected_days.append(
+            {
+                "date": d.strftime("%Y-%m-%d"),
+                "weekday": d.strftime("%A"),
+                "base_capacity": base_cap,
+                "new_capacity": target_cap,
+                "paused_minutes": paused,
+            }
+        )
+
+    horizon_start = eff_end_dt + timedelta(days=1)
+    horizon_end = eff_end_dt + timedelta(days=REDISTRIBUTION_HORIZON_DAYS)
+
+    close_conn = False
+    if conn is None:
+        conn = get_connection()
+        close_conn = True
+
+    ensure_week_tables(conn)
+    existing_overrides = get_day_overrides_for_range(
+        horizon_start.strftime("%Y-%m-%d"),
+        horizon_end.strftime("%Y-%m-%d"),
+        conn=conn,
+    )
+    if close_conn:
+        conn.close()
+
+    candidates: List[Dict[str, Any]] = []
+    if paused_minutes > 0:
+        for offset in range(1, REDISTRIBUTION_HORIZON_DAYS + 1):
+            d = eff_end_dt + timedelta(days=offset)
+            d_iso = d.strftime("%Y-%m-%d")
+            ov = existing_overrides.get(d_iso)
+            cur_cap = _resolve_open_day_capacity(d.weekday(), ov)
+            if cur_cap is None:
+                continue
+            headroom = max(0, REDISTRIBUTION_MAX_DAILY_MINUTES - cur_cap)
+            if headroom > 0:
+                candidates.append(
+                    {
+                        "date": d_iso,
+                        "weekday": d.strftime("%A"),
+                        "cur_cap": cur_cap,
+                        "headroom": headroom,
+                        "added": 0,
+                    }
+                )
+
+        remaining = paused_minutes
+        while remaining > 0 and candidates:
+            progressed = False
+            for cand in candidates:
+                if cand["headroom"] <= 0 or remaining <= 0:
+                    continue
+                chunk = min(15, cand["headroom"], remaining)
+                cand["added"] += chunk
+                cand["headroom"] -= chunk
+                remaining -= chunk
+                progressed = True
+            if not progressed:
+                break
+
+    redistribution = [
+        {
+            "date": c["date"],
+            "weekday": c["weekday"],
+            "added_minutes": c["added"],
+            "new_capacity": c["cur_cap"] + c["added"],
+        }
+        for c in candidates
+        if c["added"] > 0
+    ]
+
+    return {
+        "start_date": start_iso,
+        "end_date": eff_end_iso,
+        "kind": clean_kind,
+        "day_mode": day_mode,
+        "note": (note or "").strip(),
+        "affected_days": affected_days,
+        "paused_minutes": paused_minutes,
+        "redistribution": redistribution,
+    }
+
+
+def apply_schedule_exception(
+    start_date: str,
+    end_date: str,
+    kind: str,
+    note: str = "",
+    redistribute: bool = True,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Applies a schedule exception to day_overrides and optionally redistributes paused capacity."""
+    close_conn = False
+    if conn is None:
+        conn = get_connection()
+        close_conn = True
+
+    ensure_week_tables(conn)
+    preview = preview_schedule_exception(
+        start_date=start_date,
+        end_date=end_date,
+        kind=kind,
+        note=note,
+        conn=conn,
+    )
+
+    for item in preview["affected_days"]:
+        set_day_override(
+            date_iso=item["date"],
+            day_mode=preview["day_mode"],
+            note=preview["note"] or f"Schedule exception: {preview['kind']}",
+            conn=conn,
+        )
+
+    if redistribute:
+        for item in preview["redistribution"]:
+            existing = get_day_override(item["date"], conn=conn)
+            existing_mode = existing["day_mode"] if existing else "normal"
+            existing_focus = existing.get("focus_exam_id") if existing else None
+            existing_note = (existing.get("note") or "").strip() if existing else ""
+            redir_note = existing_note or f"Redistributed +{item['added_minutes']}m ({preview['kind']})"
+            set_day_override(
+                date_iso=item["date"],
+                day_mode=existing_mode,
+                available_minutes=item["new_capacity"],
+                focus_exam_id=existing_focus,
+                note=redir_note,
+                conn=conn,
+            )
+
+    if close_conn:
+        conn.close()
+
+    return {**preview, "applied": True}
+
+
+def get_triage_inbox(
+    today_iso: Optional[str] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Dict[str, Any]:
+    """Returns overdue uncompleted school exams and stale open material deficits."""
+    today = (
+        str(today_iso).strip()[:10]
+        if today_iso and str(today_iso).strip()
+        else datetime.now().strftime("%Y-%m-%d")
+    )
+    today_dt = datetime.strptime(today, "%Y-%m-%d").date()
+    stale_cutoff = (today_dt - timedelta(days=14)).strftime("%Y-%m-%d")
+
+    close_conn = False
+    if conn is None:
+        conn = get_connection()
+        close_conn = True
+
+    overdue_exams: List[Dict[str, Any]] = []
+    has_exams = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'school_exams'"
+    ).fetchone()
+    if has_exams:
+        exam_rows = conn.execute(
+            """
+            SELECT * FROM school_exams
+            WHERE completed = 0 AND substr(trim(exam_date), 1, 10) < ?
+            ORDER BY substr(trim(exam_date), 1, 10) ASC, id ASC
+            """,
+            (today,),
+        ).fetchall()
+        for r in exam_rows:
+            item = dict(r)
+            raw_date = str(item.get("exam_date") or "").strip()[:10]
+            try:
+                days_overdue = (today_dt - datetime.strptime(raw_date, "%Y-%m-%d").date()).days
+            except ValueError:
+                days_overdue = 0
+            item["exam_date"] = raw_date
+            item["completed"] = bool(item.get("completed"))
+            item["days_overdue"] = max(0, days_overdue)
+            overdue_exams.append(item)
+
+    stale_deficits: List[Dict[str, Any]] = []
+    has_deficits = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'material_deficit'"
+    ).fetchone()
+    if has_deficits:
+        def_rows = conn.execute(
+            """
+            SELECT * FROM material_deficit
+            WHERE status IN ('open', 'active')
+              AND substr(COALESCE(updated_at, created_at, ''), 1, 10) != ''
+              AND substr(COALESCE(updated_at, created_at, ''), 1, 10) <= ?
+            ORDER BY priority ASC, subject ASC, id ASC
+            """,
+            (stale_cutoff,),
+        ).fetchall()
+        for r in def_rows:
+            item = dict(r)
+            ref_str = str(item.get("updated_at") or item.get("created_at") or "").strip()[:10]
+            try:
+                days_stale = (today_dt - datetime.strptime(ref_str, "%Y-%m-%d").date()).days
+            except ValueError:
+                days_stale = 14
+            item["mastered"] = item.get("status") == "resolved"
+            item["days_stale"] = max(0, days_stale)
+            stale_deficits.append(item)
+
+    if close_conn:
+        conn.close()
+
+    return {
+        "date": today,
+        "overdue_exams": overdue_exams,
+        "stale_deficits": stale_deficits,
+        "counts": {
+            "overdue_exams": len(overdue_exams),
+            "stale_deficits": len(stale_deficits),
+            "total": len(overdue_exams) + len(stale_deficits),
+        },
+    }

@@ -1,5 +1,5 @@
 /**
- * Harness vNext REST API Client (/api/v2/*)
+ * Harness vNext REST API Client (/api/v2/* + /api/metro)
  * Zero-dependency fetch wrapper with X-Harness-Key auth and toast error propagation.
  */
 (function (global) {
@@ -32,7 +32,7 @@
     return `?${qs}`;
   }
 
-  async function request(path, options = {}) {
+  async function fetchJson(url, options = {}) {
     const { method = "GET", body, silent = false, headers: extraHeaders = {} } = options;
     const headers = { Accept: "application/json", ...extraHeaders };
     const apiKey = getApiKey().trim();
@@ -49,7 +49,7 @@
     let response;
     let payload = null;
     try {
-      response = await fetch(`${BASE}${path}`, fetchOpts);
+      response = await fetch(url, fetchOpts);
       const text = await response.text();
       payload = text ? JSON.parse(text) : null;
     } catch (networkErr) {
@@ -68,6 +68,10 @@
     }
 
     return payload;
+  }
+
+  function request(path, options = {}) {
+    return fetchJson(`${BASE}${path}`, options);
   }
 
   const HarnessAPIv2 = {
@@ -117,6 +121,27 @@
       return request("/study-sessions", { ...opts, method: "POST", body: payload || {} });
     },
 
+    // Adherence Heatmap, Exceptions & Triage
+    getHeatmap(days = 84, endDate, opts) {
+      return request(`/heatmap${buildQuery({ days, end_date: endDate })}`, opts);
+    },
+    previewException(payload, opts) {
+      return request("/exceptions/preview", { ...opts, method: "POST", body: payload || {} });
+    },
+    applyException(payload, opts) {
+      return request("/exceptions/apply", { ...opts, method: "POST", body: payload || {} });
+    },
+    getTriage(date, opts) {
+      return request(`/triage${buildQuery({ date })}`, opts);
+    },
+    triageExam(examId, payload, opts) {
+      return request(`/triage/exam/${encodeURIComponent(examId)}`, {
+        ...opts,
+        method: "POST",
+        body: payload || {},
+      });
+    },
+
     // Exams & Vulcan
     getExams(includeCompleted = false, opts) {
       const q = includeCompleted ? buildQuery({ include_completed: "true" }) : "";
@@ -163,12 +188,15 @@
       return request("/catchup/jetbrains", { ...opts, method: "POST", body: payload || {} });
     },
 
-    // Honest TUM 2028 Scoreboard
+    // Honest TUM 2028 Scoreboard & Long Run Metro Roadmap
     getTumScoreboard(date, opts) {
       return request(`/tum${buildQuery({ date })}`, opts);
     },
     updateTum(payload, opts) {
       return request("/tum/update", { ...opts, method: "POST", body: payload || {} });
+    },
+    getMetro(opts) {
+      return fetchJson("/api/metro", opts);
     },
   };
 

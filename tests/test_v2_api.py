@@ -324,3 +324,148 @@ def test_v2_quotas_study_sessions_and_tum_scoreboard(client):
     )
     assert upd_matura.status_code == 200
     assert upd_matura.get_json()["matura_readiness"]["math_r"]["current_mock_percentage"] == 84.0
+
+
+def test_v2_heatmap_levels_streak_and_recent_sessions(client):
+    sessions = [
+        {"date": "2026-12-12", "category": "german_vocab", "title": "Vocab 20m", "minutes": 20},
+        {"date": "2026-12-13", "category": "math_homework", "title": "Math 45m", "minutes": 45},
+        {"date": "2026-12-14", "category": "coding_club", "title": "Club 75m", "minutes": 75},
+        {"date": "2026-12-15", "category": "exam_defense", "title": "Mock 130m", "minutes": 130},
+    ]
+    for s in sessions:
+        res = client.post("/api/v2/study-sessions", json=s)
+        assert res.status_code == 201
+
+    hm_res = client.get("/api/v2/heatmap?days=10&end_date=2026-12-15")
+    assert hm_res.status_code == 200
+    hm = hm_res.get_json()
+    assert len(hm["days"]) == 10
+    by_date = {d["date"]: d for d in hm["days"]}
+    assert by_date["2026-12-11"]["level"] == 0
+    assert by_date["2026-12-12"]["level"] == 1
+    assert by_date["2026-12-13"]["level"] == 2
+    assert by_date["2026-12-14"]["level"] == 3
+    assert by_date["2026-12-15"]["level"] == 4
+    assert by_date["2026-12-15"]["sessions"] == 1
+    assert hm["streak"] >= 4
+    assert hm["active_days"] >= 4
+    assert hm["total_minutes"] >= 270
+    assert len(hm["recent_sessions"]) == 4
+
+    assert client.get("/api/v2/heatmap?days=0").status_code == 400
+    assert client.get("/api/v2/heatmap?end_date=not-a-date").status_code == 400
+
+
+def test_v2_triage_inbox_and_exam_actions(client):
+    # Create an overdue exam and an upcoming exam
+    ex1 = client.post(
+        "/api/v2/exams",
+        json={"subject": "Matematyka", "title": "Overdue 1", "exam_date": "2026-12-10", "weight": 3},
+    ).get_json()["exam"]
+    ex2 = client.post(
+        "/api/v2/exams",
+        json={"subject": "Fizyka", "title": "Overdue 2", "exam_date": "2026-12-11", "weight": 2},
+    ).get_json()["exam"]
+    client.post(
+        "/api/v2/exams",
+        json={"subject": "Chemia", "title": "Future Exam", "exam_date": "2026-12-20", "weight": 2},
+    )
+
+    # Create an open catchup deficit and a resolved one
+    def_open = client.post(
+        "/api/v2/catchup",
+        json={"subject": "Fizyka", "topic": "Termodynamika", "priority": 2, "status": "open"},
+    ).get_json()["item"]
+    client.post(
+        "/api/v2/catchup",
+        json={"subject": "Chemia", "topic": "Stechiometria", "priority": 3, "status": "resolved"},
+    )
+
+    # Querying >14 days after creation surfaces stale open deficits + overdue exams
+    triage_res = client.get("/api/v2/triage?date=2030-01-15")
+    assert triage_res.status_code == 200
+    triage = triage_res.get_json()
+    overdue_ids = {e["id"] for e in triage["overdue_exams"]}
+    assert ex1["id"] in overdue_ids
+    assert ex2["id"] in overdue_ids
+    assert all(e["exam_date"] < "2030-01-15" for e in triage["overdue_exams"])
+    stale_ids = {d["id"] for d in triage["stale_deficits"]}
+    assert def_open["id"] in stale_ids
+    assert all(d["status"] in ("open", "active") for d in triage["stale_deficits"])
+
+    # Move ex1 into current week (relative to 2026-12-15)
+    mv_res = client.post(
+        f"/api/v2/triage/exam/{ex1['id']}",
+        json={"action": "move_to_week", "target_date": "2026-12-18", "date": "2026-12-15"},
+    )
+    assert mv_res.status_code == 200
+    mv_data = mv_res.get_json()
+    assert mv_data["exam"]["exam_date"] == "2026-12-18"
+    assert all(e["id"] != ex1["id"] for e in mv_data["triage"]["overdue_exams"])
+
+    # Mark ex2 done
+    done_res = client.post(
+        f"/api/v2/triage/exam/{ex2['id']}",
+        json={"action": "done", "date": "2026-12-15"},
+    )
+    assert done_res.status_code == 200
+    assert done_res.get_json()["exam"]["completed"] is True
+    assert all(e["id"] != ex2["id"] for e in done_res.get_json()["triage"]["overdue_exams"])
+
+    # Archive ex1
+    arch_res = client.post(
+        f"/api/v2/triage/exam/{ex1['id']}",
+        json={"action": "archive", "date": "2026-12-15"},
+    )
+    assert arch_res.status_code == 200
+    assert arch_res.get_json()["exam"]["completed"] is True
+
+    # Validation & 404
+    assert client.post(f"/api/v2/triage/exam/{ex1['id']}", json={"action": "invalid"}).status_code == 400
+    assert client.post("/api/v2/triage/exam/999999", json={"action": "done"}).status_code == 404
+
+
+def test_v2_exceptions_preview_and_apply(client):
+    # Validation errors
+    assert client.post("/api/v2/exceptions/preview", json={"start_date": "2026-12-14", "end_date": "2026-12-15", "kind": "unknown"}).status_code == 400
+    assert client.post("/api/v2/exceptions/preview", json={"start_date": "2026-12-16", "end_date": "2026-12-14", "kind": "sick"}).status_code == 400
+
+    # Mon 2026-12-14 (30m) + Tue 2026-12-15 (90m) -> 120m paused
+    prev_res = client.post(
+        "/api/v2/exceptions/preview",
+        json={
+            "start_date": "2026-12-14",
+            "end_date": "2026-12-15",
+            "kind": "holiday",
+            "note": "Family trip",
+        },
+    )
+    assert prev_res.status_code == 200
+    prev = prev_res.get_json()
+    assert prev["day_mode"] == "rest"
+    assert prev["paused_minutes"] == 120
+    assert len(prev["affected_days"]) == 2
+    assert sum(r["added_minutes"] for r in prev["redistribution"]) == 120
+    assert all(r["new_capacity"] <= 135 for r in prev["redistribution"])
+
+    # Apply with redistribution
+    app_res = client.post(
+        "/api/v2/exceptions/apply",
+        json={
+            "start_date": "2026-12-14",
+            "end_date": "2026-12-15",
+            "kind": "holiday",
+            "note": "Family trip",
+            "redistribute": True,
+        },
+    )
+    assert app_res.status_code == 200
+    applied = app_res.get_json()
+    assert applied["applied"] is True
+    week_days = {d["date"]: d for d in applied["week_plan"]["days"]}
+    assert week_days["2026-12-14"]["available_minutes"] == 0
+    assert week_days["2026-12-15"]["available_minutes"] == 0
+    for r in applied["redistribution"]:
+        if r["date"] in week_days:
+            assert week_days[r["date"]]["available_minutes"] == r["new_capacity"]

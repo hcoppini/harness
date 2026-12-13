@@ -2056,6 +2056,113 @@ def v2_tum_update():
     return jsonify(_build_v2_tum_scoreboard(date_iso)), 200
 
 
+@app.route("/api/v2/heatmap", methods=["GET"])
+def v2_heatmap():
+    raw_days = request.args.get("days")
+    try:
+        days = int(raw_days) if raw_days is not None and raw_days.strip() != "" else 112
+        if days <= 0:
+            return jsonify({"error": "days must be positive"}), 400
+        end_date = _resolve_v2_date(request.args.get("end_date"))
+    except ValueError:
+        return jsonify({"error": "Invalid days or end_date parameter"}), 400
+
+    return jsonify(week_service.get_adherence_heatmap(days=days, end_date=end_date)), 200
+
+
+@app.route("/api/v2/exceptions/preview", methods=["POST"])
+def v2_exceptions_preview():
+    payload = request.get_json(silent=True) or {}
+    if not payload.get("start_date") or not payload.get("end_date") or not payload.get("kind"):
+        return jsonify({"error": "start_date, end_date, and kind are required"}), 400
+    try:
+        start_date = _resolve_v2_date(payload.get("start_date"))
+        end_date = _resolve_v2_date(payload.get("end_date"))
+        preview = week_service.preview_schedule_exception(
+            start_date=start_date,
+            end_date=end_date,
+            kind=str(payload.get("kind") or ""),
+            note=str(payload.get("note") or ""),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    return jsonify(preview), 200
+
+
+@app.route("/api/v2/exceptions/apply", methods=["POST"])
+def v2_exceptions_apply():
+    payload = request.get_json(silent=True) or {}
+    if not payload.get("start_date") or not payload.get("end_date") or not payload.get("kind"):
+        return jsonify({"error": "start_date, end_date, and kind are required"}), 400
+    try:
+        start_date = _resolve_v2_date(payload.get("start_date"))
+        end_date = _resolve_v2_date(payload.get("end_date"))
+        redistribute = bool(payload.get("redistribute", True))
+        applied = week_service.apply_schedule_exception(
+            start_date=start_date,
+            end_date=end_date,
+            kind=str(payload.get("kind") or ""),
+            note=str(payload.get("note") or ""),
+            redistribute=redistribute,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    _schedule_background_sync()
+    week_plan = capacity_planner.build_week_plan(start_date)
+    return jsonify({**applied, "week_plan": week_plan}), 200
+
+
+@app.route("/api/v2/triage", methods=["GET"])
+def v2_triage_inbox():
+    try:
+        date_iso = _resolve_v2_date(request.args.get("date"))
+    except ValueError:
+        return jsonify({"error": "Invalid date format; expected YYYY-MM-DD"}), 400
+    return jsonify(week_service.get_triage_inbox(today_iso=date_iso)), 200
+
+
+@app.route("/api/v2/triage/exam/<int:exam_id>", methods=["POST"])
+def v2_triage_exam_action(exam_id: int):
+    payload = request.get_json(silent=True) or {}
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in ("move_to_week", "done", "archive"):
+        return jsonify({"error": "action must be 'move_to_week', 'done', or 'archive'"}), 400
+
+    try:
+        today_iso = _resolve_v2_date(payload.get("date"))
+        target_date = (
+            _resolve_v2_date(payload.get("target_date"))
+            if payload.get("target_date")
+            else today_iso
+        )
+    except ValueError:
+        return jsonify({"error": "Invalid date format; expected YYYY-MM-DD"}), 400
+
+    if action == "move_to_week":
+        updated = homework_service.update_exam(
+            exam_id=exam_id,
+            exam_date=target_date,
+            completed=False,
+        )
+    else:
+        updated = homework_service.update_exam(exam_id=exam_id, completed=True)
+
+    if updated is None:
+        return jsonify({"error": "Exam not found"}), 404
+
+    _schedule_background_sync()
+    return jsonify(
+        {
+            "success": True,
+            "action": action,
+            "exam": updated,
+            "triage": week_service.get_triage_inbox(today_iso=today_iso),
+        }
+    ), 200
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     host = os.environ.get("HOST", "0.0.0.0")

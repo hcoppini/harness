@@ -32,15 +32,22 @@ def test_html_tag_balancing():
         assert len(stack) == 0, f"{filename} has unclosed tags: {stack}"
 
 def test_mobile_bottom_nav_and_pwa_meta():
-    """Verify PWA meta/manifest links, 4-view structure, and mobileBottomNav outside modals."""
+    """Verify PWA meta/manifest links, 5-view v3.0 structure, and mobileBottomNav outside modals."""
     root = Path(__file__).resolve().parent.parent
     content = (root / "index.html").read_text(encoding="utf-8")
 
     assert '<link rel="manifest" href="/manifest.json">' in content
     assert 'name="viewport"' in content and "viewport-fit=cover" in content
     assert 'rel="icon"' in content and 'rel="apple-touch-icon"' in content
+    assert 'href="css/app.css?v=3.0"' in content
 
-    for view_id in ('id="view-today"', 'id="view-week"', 'id="view-exams"', 'id="view-tum"'):
+    for view_id in (
+        'id="view-hub"',
+        'id="view-today"',
+        'id="view-week"',
+        'id="view-longrun"',
+        'id="view-logs"',
+    ):
         assert view_id in content
 
     modal_idx = content.find('id="apiKeyModal"')
@@ -48,52 +55,86 @@ def test_mobile_bottom_nav_and_pwa_meta():
     assert modal_idx != -1 and bottom_nav_idx != -1
     assert content[modal_idx:bottom_nav_idx].count("</div>") >= 3
 
+    bottom_nav_section = content[bottom_nav_idx:]
+    for tab_view in ("hub", "today", "week", "longrun", "logs"):
+        assert f'data-view="{tab_view}"' in bottom_nav_section
+
     for script_path in (
         "js/v2/api_client.js",
+        "js/v2/hub_view.js",
         "js/v2/today_view.js",
         "js/v2/week_view.js",
-        "js/v2/exams_view.js",
         "js/v2/tum_view.js",
+        "js/v2/logs_view.js",
         "js/v2/app.js",
     ):
-        assert f'{script_path}?v=2.0' in content
-        assert (root / script_path).exists(), f"Missing referenced v2 script: {script_path}"
+        assert f'{script_path}?v=3.0' in content
+        assert (root / script_path).exists(), f"Missing referenced v3 script: {script_path}"
 
 
-def test_css_mobile_rules_and_responsive_grid():
-    """Verify responsive desktop sidebar, 7-day week grid, and mobile bottom nav z-index."""
+def test_css_mobile_rules_dark_mint_heatmap_and_no_pulses():
+    """Verify responsive grids, mobile bottom nav, dark-mint heatmap tokens, and zero pulsing dot animations."""
     css = (Path(__file__).resolve().parent.parent / "css/app.css").read_text(encoding="utf-8")
     assert "repeat(7, minmax(0, 1fr))" in css
+    assert "repeat(5, minmax(0, 1fr))" in css
     assert "repeat(4, minmax(0, 1fr))" in css
     assert "z-index: 1000" in css
     assert "@media (max-width: 767px)" in css
     assert ".mobile-bottom-nav" in css
 
+    # Dark-mint heatmap color scale
+    for token in (
+        "--hm-0: #101312",
+        "--hm-1: #0B3328",
+        "--hm-2: #115E49",
+        "--hm-3: #188C6D",
+        "--hm-4: #24BA91",
+    ):
+        assert token in css, f"Missing dark-mint heatmap token: {token}"
+    for lvl in (".hm-0", ".hm-1", ".hm-2", ".hm-3", ".hm-4"):
+        assert lvl in css
 
-def test_service_worker_v2_and_controllerchange():
-    """Verify Service Worker v2.0 asset list and controllerchange auto-reload."""
+    # Zero pulsing dot animations
+    css_lower = css.lower()
+    assert "pulse" not in css_lower, "Pulsing dot animations must not exist in css/app.css"
+    assert "@keyframes" not in css_lower, "Keyframes animations must not exist in css/app.css"
+
+
+def test_no_rejection_zone_strings_in_js_v2():
+    """Verify zero REJECTION ZONE strings remain anywhere in js/v2/."""
+    v2_dir = Path(__file__).resolve().parent.parent / "js/v2"
+    js_files = sorted(v2_dir.glob("*.js"))
+    assert js_files, "Expected js/v2/*.js files to exist"
+    for path in js_files:
+        text = path.read_text(encoding="utf-8")
+        assert "rejection zone" not in text.lower(), f"Found REJECTION ZONE string in {path.name}"
+
+
+def test_service_worker_v3_and_controllerchange():
+    """Verify Service Worker v3.0 asset list and controllerchange auto-reload."""
     root = Path(__file__).resolve().parent.parent
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    assert "harness-v2.0" in sw
+    assert "harness-v3.0" in sw
     for asset in (
-        "/css/app.css?v=2.0",
-        "/js/v2/api_client.js?v=2.0",
-        "/js/v2/today_view.js?v=2.0",
-        "/js/v2/week_view.js?v=2.0",
-        "/js/v2/exams_view.js?v=2.0",
-        "/js/v2/tum_view.js?v=2.0",
-        "/js/v2/app.js?v=2.0",
+        "/css/app.css?v=3.0",
+        "/js/v2/api_client.js?v=3.0",
+        "/js/v2/hub_view.js?v=3.0",
+        "/js/v2/today_view.js?v=3.0",
+        "/js/v2/week_view.js?v=3.0",
+        "/js/v2/tum_view.js?v=3.0",
+        "/js/v2/logs_view.js?v=3.0",
+        "/js/v2/app.js?v=3.0",
     ):
         assert asset in sw
 
     html = (root / "index.html").read_text(encoding="utf-8")
     assert "controllerchange" in html
     assert "forceHardReload" in html
-    assert "v2.0" in html
+    assert "v3.0" in html
 
 
-def test_v2_js_syntax_and_zero_tum_checkboxes():
-    """Verify all js/v2/*.js files parse cleanly in Node VM and TUM view renders without checkboxes."""
+def test_v2_js_syntax_and_zero_longrun_checkboxes():
+    """Verify all js/v2/*.js files parse & execute cleanly in Node VM and Long Run view renders without checkboxes."""
     node_bin = shutil.which("node")
     assert node_bin, "Node.js is required to evaluate js/v2 modules"
 
@@ -103,16 +144,17 @@ def test_v2_js_syntax_and_zero_tum_checkboxes():
 
     probe = r"""
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
 const elements = {};
-["view-today", "view-week", "view-exams", "view-tum", "toastContainer"].forEach((id) => {
+["view-hub", "view-today", "view-week", "view-longrun", "view-logs", "view-exams", "toastContainer"].forEach((id) => {
   elements[id] = { innerHTML: "", hidden: false, classList: { toggle: () => {} }, querySelector: () => null, querySelectorAll: () => [] };
 });
 const sandbox = {
   Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, RegExp, Error, Promise,
-  encodeURIComponent, decodeURIComponent, console, setTimeout, clearTimeout,
+  encodeURIComponent, decodeURIComponent, console, setTimeout, clearTimeout, setInterval, clearInterval,
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-  location: { hash: "#today", pathname: "/" },
+  location: { hash: "#hub", pathname: "/" },
   history: { replaceState: () => {} },
   fetch: async () => ({ ok: true, status: 200, text: async () => "{}" }),
   window: {},
@@ -126,14 +168,19 @@ const sandbox = {
   },
 };
 sandbox.window = sandbox;
-[
-  "js/v2/api_client.js",
-  "js/v2/today_view.js",
-  "js/v2/week_view.js",
-  "js/v2/exams_view.js",
-  "js/v2/tum_view.js",
-  "js/v2/app.js",
-].forEach((p) => vm.runInNewContext(fs.readFileSync(p, "utf8"), sandbox, { filename: p }));
+
+const ordered = [
+  "api_client.js",
+  "hub_view.js",
+  "today_view.js",
+  "week_view.js",
+  "tum_view.js",
+  "logs_view.js",
+];
+const allFiles = fs.readdirSync("js/v2").filter((f) => f.endsWith(".js")).sort();
+const extras = allFiles.filter((f) => !ordered.includes(f) && f !== "app.js");
+const loadList = [...ordered, ...extras, "app.js"].map((f) => path.join("js/v2", f));
+loadList.forEach((p) => vm.runInNewContext(fs.readFileSync(p, "utf8"), sandbox, { filename: p }));
 
 sandbox.HarnessApp.state.tumData = {
   target_program: "TUM Campus Heilbronn",
@@ -155,18 +202,25 @@ sandbox.HarnessApp.state.tumData = {
   week_end: "2026-12-20",
   grade_entries_count: 10,
 };
+sandbox.HarnessApp.state.metroData = {
+  stations: [
+    { id: "dec-2026", month_label: "DEC 26", name: "Winter Sprint", phase: "Foundation", status: "active", deliverables: { math: "Algebra" }, completed_deliverables: [] },
+  ],
+};
 sandbox.HarnessApp.state.catchupData = { deficits: [{ id: "d1", status: "open" }, { id: "d2", status: "resolved" }] };
-sandbox.HarnessTumView.render();
-const tumHtml = elements["view-tum"].innerHTML;
+sandbox.HarnessLongRunView.render();
+const longrunHtml = elements["view-longrun"].innerHTML;
 console.log(JSON.stringify({
-  hasTumScore: tumHtml.includes("72.5") && tumHtml.includes("2.13"),
-  noCheckboxesInTum: !tumHtml.includes('type="checkbox"'),
+  parsedCount: loadList.length,
+  hasLongRunScore: longrunHtml.includes("72.5") && longrunHtml.includes("2.13"),
+  noCheckboxesInLongRun: !longrunHtml.includes('type="checkbox"'),
 }));
 """
     proc = subprocess.run([node_bin, "-e", probe], cwd=str(root), capture_output=True, text=True, check=True)
     out = json.loads(proc.stdout.strip())
-    assert out["hasTumScore"] is True
-    assert out["noCheckboxesInTum"] is True
+    assert out["parsedCount"] >= 7
+    assert out["hasLongRunScore"] is True
+    assert out["noCheckboxesInLongRun"] is True
 
 
 def test_metro_timeline_maps_dates_between_station_anchors():

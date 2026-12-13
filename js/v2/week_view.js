@@ -1,5 +1,6 @@
 /**
- * View 2: Dynamic Week Reprogrammer & Weekly Anchors (`js/v2/week_view.js`)
+ * View 3: Macro · Week — Rhythm & Capacity (`js/v2/week_view.js`)
+ * 7-day hairline column overview, Weekly Targets (max 4), and 14-day Upcoming Exam Radar.
  */
 (function (global) {
   "use strict";
@@ -7,62 +8,54 @@
   const API = () => global.HarnessAPIv2;
   const App = () => global.HarnessApp;
 
-  const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-  const MODE_DEFAULT_MINS = {
-    normal: null,
-    outing: 30,
-    party_late: 20,
-    compromised: 25,
-    exam_crunch: 135,
-    rest: 0,
-  };
-
-  let anchorsExpanded = false;
-  let editingTargetKey = null;
+  let addTestOpen = false;
+  let editingExamId = null;
 
   function container() {
     return document.getElementById("view-week");
+  }
+
+  function diffDaysIso(fromIso, toIso) {
+    const a = String(fromIso || "").slice(0, 10).split("-").map(Number);
+    const b = String(toIso || "").slice(0, 10).split("-").map(Number);
+    if (a.length !== 3 || b.length !== 3) return null;
+    const tA = Date.UTC(a[0], (a[1] || 1) - 1, a[2] || 1);
+    const tB = Date.UTC(b[0], (b[1] || 1) - 1, b[2] || 1);
+    return Math.round((tB - tA) / 86400000);
+  }
+
+  function formatCountdown(daysLeft) {
+    if (daysLeft === 0) return "Today";
+    if (daysLeft === 1) return "Tomorrow";
+    return `In ${daysLeft}d`;
   }
 
   async function load() {
     const el = container();
     if (!el) return;
     if (!App().state.weekPlan) {
-      el.innerHTML = `<div class="card muted-text">Loading 7-day capacity plan...</div>`;
+      el.innerHTML = `<div class="empty-line">Loading 7-day capacity plan...</div>`;
     }
     try {
-      const [weekPlan, anchorsRes, examsRes] = await Promise.all([
+      const [weekPlan, examsRes] = await Promise.all([
         API().getWeek(App().state.weekDate),
-        API().getAnchors(),
         API().getExams(false),
       ]);
       App().state.weekPlan = weekPlan;
-      App().state.anchors = anchorsRes.anchors || [];
       App().state.examsData = examsRes;
       if (examsRes.vulcan_status) App().updateVulcanIndicator(examsRes.vulcan_status);
-      if (!App().state.selectedWeekDay && weekPlan.days && weekPlan.days.length) {
-        const todayIso = App().localIsoDate();
-        const match = weekPlan.days.find((d) => d.date === todayIso) || weekPlan.days[0];
-        App().state.selectedWeekDay = match.date;
-      }
       render();
     } catch (err) {
       el.innerHTML = `
-        <div class="alert-banner danger">
+        <div class="inline-notice">
           <div>
             <strong>Failed to load Week plan</strong>
             <p class="muted-text">${App().escapeHtml(err.message || "API error")}</p>
           </div>
-          <button type="button" class="btn-ghost-sm" id="btnRetryWeek">Retry</button>
+          <button type="button" class="btn-elevated" id="btnRetryWeek">Retry</button>
         </div>`;
       document.getElementById("btnRetryWeek")?.addEventListener("click", load);
     }
-  }
-
-  function quotaStep(key) {
-    if (key === "math_homework") return 5;
-    if (key === "catchup_debt") return 1;
-    return 15;
   }
 
   async function handleQuotaBump(key, delta) {
@@ -75,102 +68,59 @@
         delta,
       });
       if (res.week_plan) App().state.weekPlan = res.week_plan;
-      App().showToast(`Updated ${key.replace("_", " ")}`);
+      App().showToast(`+${delta}${key === "coding_club" || key === "german_vocab" ? "m" : ""} logged`);
       render();
     } catch (_) {}
   }
 
-  async function handleQuotaTargetSave(key, targetAmount) {
-    const wp = App().state.weekPlan;
-    if (!wp) return;
-    try {
-      const res = await API().updateQuotaProgress({
-        week_start: wp.week_start,
-        key,
-        target_amount: Math.max(0, parseInt(targetAmount, 10) || 0),
-      });
-      if (res.week_plan) App().state.weekPlan = res.week_plan;
-      editingTargetKey = null;
-      App().showToast("Updated weekly target");
-      render();
-    } catch (_) {}
-  }
-
-  async function handleSaveDayOverride(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const date = form.dataset.date;
-    const dayMode = form.querySelector("#dayEditMode").value;
-    const useCustom = form.querySelector("#dayEditCustomToggle").checked;
-    const customMins = parseInt(form.querySelector("#dayEditMinutes").value, 10);
-    const note = form.querySelector("#dayEditNote").value.trim();
-    const rawFocus = form.querySelector("#dayEditFocusExam").value;
-    const focusExamId = rawFocus ? parseInt(rawFocus, 10) : null;
-
-    const payload = {
-      date,
-      day_mode: dayMode,
-      available_minutes: useCustom && !Number.isNaN(customMins) ? Math.max(0, customMins) : null,
-      focus_exam_id: focusExamId,
-      note,
-    };
-
-    try {
-      const updatedWeek = await API().setDayOverride(payload);
-      App().state.weekPlan = updatedWeek;
-      App().showToast(`Saved & rebalanced week (${date})`);
-      render();
-    } catch (_) {}
-  }
-
-  async function handleClearDayOverride(date) {
-    try {
-      const updatedWeek = await API().clearDayOverride(date);
-      App().state.weekPlan = updatedWeek;
-      App().showToast(`Reset ${date} to default capacity`);
-      render();
-    } catch (_) {}
-  }
-
-  async function handleAddAnchor(e) {
+  async function handleAddTest(e) {
     e.preventDefault();
     const form = e.currentTarget;
     const payload = {
-      weekday: parseInt(form.querySelector("#ancWeekday").value, 10),
-      start_time: form.querySelector("#ancStart").value,
-      end_time: form.querySelector("#ancEnd").value,
-      title: form.querySelector("#ancTitle").value.trim(),
-      category: form.querySelector("#ancCategory").value,
-      is_fixed: true,
-      notes: form.querySelector("#ancNotes").value.trim(),
+      subject: form.querySelector("#weekNewExamSubject").value.trim(),
+      title: form.querySelector("#weekNewExamTitle").value.trim(),
+      exam_date: form.querySelector("#weekNewExamDate").value,
+      scope: form.querySelector("#weekNewExamScope").value.trim(),
+      weight: parseInt(form.querySelector("#weekNewExamWeight").value, 10) || 2,
     };
-    if (!payload.title || !payload.start_time || !payload.end_time) {
-      App().showToast("Please enter start, end, and title");
+    if (!payload.subject || !payload.title || !payload.exam_date) {
+      App().showToast("Subject, topic, and date are required");
       return;
     }
     try {
-      const res = await API().saveAnchor(payload);
-      App().state.anchors = res.anchors || [];
-      App().showToast(`Added anchor: ${payload.title}`);
+      await API().createExam(payload);
+      addTestOpen = false;
+      App().showToast(`Added test: ${payload.subject}`);
       await load();
     } catch (_) {}
   }
 
-  async function handleDeleteAnchor(anchorId) {
+  async function handleSaveExamEdit(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const id = parseInt(form.dataset.examId, 10);
+    const patch = {
+      title: form.querySelector(".week-edit-title").value.trim(),
+      exam_date: form.querySelector(".week-edit-date").value,
+      scope: form.querySelector(".week-edit-scope").value.trim(),
+      weight: parseInt(form.querySelector(".week-edit-weight").value, 10) || 2,
+    };
+    if (!patch.title || !patch.exam_date) {
+      App().showToast("Topic and date are required");
+      return;
+    }
     try {
-      const res = await API().deleteAnchor(anchorId);
-      App().state.anchors = res.anchors || [];
-      App().showToast("Deleted anchor");
+      await API().updateExam(id, patch);
+      editingExamId = null;
+      App().showToast("Updated test");
       await load();
     } catch (_) {}
   }
 
-  async function handleResetAnchors() {
-    if (!global.confirm("Reset all weekly anchors back to Heitor's default schedule?")) return;
+  async function handleMarkExamDone(examId) {
     try {
-      const res = await API().resetAnchors();
-      App().state.anchors = res.anchors || [];
-      App().showToast("Restored default weekly anchors");
+      await API().updateExam(examId, { completed: true });
+      App().showToast("Test marked done");
       await load();
     } catch (_) {}
   }
@@ -180,371 +130,293 @@
     const wp = App().state.weekPlan;
     if (!el || !wp) return;
 
-    const { escapeHtml, DAY_MODES, formatShortDate, localIsoDate } = App();
+    const { escapeHtml, formatShortDate, shiftIsoDate, localIsoDate } = App();
     const todayIso = localIsoDate();
     const summary = wp.summary || {};
     const days = wp.days || [];
-    const quotas = wp.quotas || [];
-    const anchors = App().state.anchors || [];
-    const exams = ((App().state.examsData && App().state.examsData.exams) || []).filter((ex) => !ex.completed);
+    const quotas = (wp.quotas || []).slice(0, 4);
 
-    const overCapBanner = summary.is_over_capacity
-      ? `<div class="alert-banner warning">
-           <div class="stack-xs">
-             <strong>Over-Capacity Alert (${summary.over_capacity_minutes}m tight)</strong>
-             <p class="muted-text" style="color: #fde68a;">${escapeHtml(summary.capacity_message || "")}</p>
-             <div class="row-gap">
-               ${(summary.deferred_items || [])
-                 .map((item) => `<span class="badge badge-amber">Deferred: ${escapeHtml(item.label)}</span>`)
-                 .join("")}
-             </div>
-           </div>
-         </div>`
-      : "";
-
-    const quotasHtml = quotas
-      .map((q) => {
-        const step = quotaStep(q.key);
-        const pct = Math.min(100, Math.round(q.progress_pct || 0));
-        const isEditing = editingTargetKey === q.key;
-        return `
-          <div class="quota-card">
-            <div class="row-between">
-              <span class="section-label">${escapeHtml(q.key.replace("_", " "))}</span>
-              <button type="button" class="btn-ghost-sm" data-edit-target="${escapeHtml(q.key)}" title="Edit target">Target</button>
-            </div>
-            <div style="font-size: 13px; font-weight: 600;">${escapeHtml(q.label)}</div>
-            ${
-              isEditing
-                ? `<div class="row-gap">
-                     <input type="number" min="0" class="input" id="inputQuotaTarget_${escapeHtml(q.key)}" value="${q.target_amount}" style="max-width: 90px;">
-                     <button type="button" class="btn-primary-sm" data-save-target="${escapeHtml(q.key)}">Save</button>
-                   </div>`
-                : `<div class="row-between">
-                     <span class="mono" style="font-size: 13px;">${q.completed_amount} / ${q.target_amount} ${escapeHtml(q.unit)}</span>
-                     <div class="row-gap">
-                       <button type="button" class="btn-ghost-sm" data-q-bump="${escapeHtml(q.key)}" data-q-delta="-${step}">-${step}</button>
-                       <button type="button" class="btn-primary-sm" data-q-bump="${escapeHtml(q.key)}" data-q-delta="${step}">+${step}</button>
-                     </div>
-                   </div>`
-            }
-            <div class="progress-track">
-              <div class="progress-fill ${pct >= 100 ? "emerald" : ""}" style="width: ${pct}%;"></div>
-            </div>
-          </div>`;
-      })
-      .join("");
-
-    const selectedDayDate = App().state.selectedWeekDay || (days[0] && days[0].date);
-    const selectedDay = days.find((d) => d.date === selectedDayDate) || days[0];
-
-    const daysGridHtml = days
+    // 1. 7-Day Overview (hairline columns)
+    const columnsHtml = days
       .map((d) => {
         const isToday = d.date === todayIso;
-        const isSelected = selectedDay && d.date === selectedDay.date;
-        const modeObj = DAY_MODES.find((m) => m.key === d.day_mode) || DAY_MODES[0];
-        const modeBadgeClass =
-          d.day_mode === "exam_crunch"
-            ? "badge-amber"
-            : d.day_mode === "rest" || d.day_mode === "compromised"
-              ? "badge-red"
-              : d.day_mode !== "normal"
-                ? "badge-indigo"
-                : "";
+        const avail = Number(d.available_minutes || 0);
+        const rem = Number(d.remaining_minutes ?? avail);
+        const capLabel =
+          avail <= 0
+            ? "0m rest"
+            : rem > 0
+              ? `${rem}m open`
+              : `${avail}m full`;
+        const capMuted = avail <= 0 || d.is_past;
 
-        const miniAnchors = (d.anchors || [])
-          .slice(0, 3)
-          .map((a) => `<div class="day-mini-anchor">${escapeHtml(a.start_time)} ${escapeHtml(a.title)}</div>`)
-          .join("");
-
-        const miniBlocks = (d.blocks || []).length
-          ? d.blocks
+        const anchors = (d.anchors || []).slice(0, 4);
+        const anchorsHtml = anchors.length
+          ? anchors
               .map(
-                (b) =>
-                  `<div class="day-mini-block cat-${escapeHtml(b.category)}" title="${escapeHtml(b.title)}">${b.minutes}m · ${escapeHtml(b.title)}</div>`
+                (a) =>
+                  `<div class="week-col-anchor" title="${escapeHtml(a.start_time)} ${escapeHtml(a.title)}"><span class="mono">${escapeHtml(a.start_time)}</span> ${escapeHtml(a.title)}</div>`
               )
               .join("")
-          : `<div class="day-mini-anchor">${d.available_minutes === 0 ? "Rest / 0m" : "Open capacity"}</div>`;
+          : `<div class="week-col-anchor">No fixed anchors</div>`;
+
+        const blocks = (d.blocks || []).slice(0, 2);
+        const blocksHtml = blocks.length
+          ? `<div class="week-col-focus">${blocks
+              .map(
+                (b) =>
+                  `<div class="week-col-block" title="${escapeHtml(b.title)}">${Number(b.minutes || 0)}m · ${escapeHtml(b.title)}</div>`
+              )
+              .join("")}</div>`
+          : "";
+
+        const noteLine =
+          d.override && d.override.note
+            ? `<div class="week-col-anchor" style="color: var(--text-offwhite);">${escapeHtml(d.override.note)}</div>`
+            : "";
 
         return `
-          <button type="button" class="day-card ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${d.is_past ? "is-past" : ""}" data-select-day="${d.date}">
-            <div class="day-card-header">
-              <span class="day-name">${escapeHtml(d.weekday_name.slice(0, 3))} ${isToday ? "· Today" : ""}</span>
-              <span class="day-date">${escapeHtml(formatShortDate(d.date))}</span>
+          <button type="button" class="week-col ${isToday ? "is-today" : ""} ${d.is_past ? "is-past" : ""}" data-open-day="${escapeHtml(d.date)}" title="Open ${escapeHtml(d.date)} in Micro · Today">
+            <div class="week-col-head">
+              <span class="week-col-day">${escapeHtml((d.weekday_name || "").slice(0, 3))}${isToday ? " · Today" : ""}</span>
+              <span class="week-col-date mono">${escapeHtml(formatShortDate(d.date))}</span>
             </div>
-            <div class="row-between">
-              <span class="badge ${modeBadgeClass}">${escapeHtml(modeObj.label)}</span>
-              <span class="day-cap-line">${d.scheduled_minutes}/${d.available_minutes}m</span>
-            </div>
-            ${d.override && d.override.note ? `<div class="day-mini-anchor" style="color: #a5b4fc;">${escapeHtml(d.override.note)}</div>` : ""}
-            <div class="day-mini-list">${miniAnchors}</div>
-            <div class="day-mini-list" style="margin-top: auto; padding-top: 4px; border-top: 1px solid var(--border);">${miniBlocks}</div>
+            <div class="week-col-cap ${capMuted ? "is-muted" : ""}">${escapeHtml(capLabel)}</div>
+            ${noteLine}
+            <div class="week-col-anchors">${anchorsHtml}</div>
+            ${blocksHtml}
           </button>`;
       })
       .join("");
 
-    // Inline Day Editor Panel
-    let editorHtml = "";
-    if (selectedDay) {
-      const ov = selectedDay.override || {};
-      const hasCustomMins = ov.available_minutes !== null && ov.available_minutes !== undefined;
-      const sliderVal = hasCustomMins ? ov.available_minutes : selectedDay.available_minutes;
-      const focusVal = selectedDay.focus_exam_id != null ? String(selectedDay.focus_exam_id) : "";
+    // 2. Weekly Targets (Max 4, plain typographic rows)
+    const targetsHtml = quotas.length
+      ? quotas
+          .map((q) => {
+            const pct = Math.min(100, Math.round(Number(q.progress_pct || 0)));
+            const isMinutes = q.unit === "min";
+            const step = isMinutes ? 15 : 1;
+            const btnLabel = isMinutes ? "+15m" : "+1";
+            return `
+              <div class="target-row">
+                <div class="row-copy">
+                  <div class="row-title">${escapeHtml(q.label)}</div>
+                  <div class="row-meta mono">${Number(q.completed_amount || 0)} / ${Number(q.target_amount || 0)} ${escapeHtml(q.unit || "")}</div>
+                </div>
+                <div class="hairline-track">
+                  <div class="hairline-fill" style="width: ${pct}%;"></div>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="btn-elevated btn-elevated-sm" data-quota-key="${escapeHtml(q.key)}" data-quota-delta="${step}">${btnLabel}</button>
+                </div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="empty-line">No weekly targets configured.</div>`;
 
-      const modeOpts = DAY_MODES.map(
-        (m) => `<option value="${m.key}" ${selectedDay.day_mode === m.key ? "selected" : ""}>${escapeHtml(m.label)} (${escapeHtml(m.hint)})</option>`
-      ).join("");
+    // 3. Upcoming Exam Radar (Next 14 Days)
+    const allExams = (App().state.examsData && App().state.examsData.exams) || [];
+    const radarExams = allExams
+      .filter((ex) => !ex.completed)
+      .map((ex) => {
+        const dl = diffDaysIso(todayIso, ex.exam_date);
+        return { ...ex, _daysLeft: dl !== null ? dl : Number(ex.days_left ?? 999) };
+      })
+      .filter((ex) => ex._daysLeft >= 0 && ex._daysLeft <= 14)
+      .sort((a, b) => a._daysLeft - b._daysLeft || Number(b.weight || 0) - Number(a.weight || 0));
 
-      const examOpts = [
-        `<option value="">Auto (Engine Priority)</option>`,
-        ...exams.map(
-          (ex) =>
-            `<option value="${ex.id}" ${String(ex.id) === focusVal ? "selected" : ""}>${escapeHtml(ex.subject)}: ${escapeHtml(ex.title)} (${ex.exam_date})</option>`
-        ),
-      ].join("");
-
-      editorHtml = `
-        <form class="card-elevated stack-md" id="dayOverrideForm" data-date="${selectedDay.date}">
+    const defaultTestDate = shiftIsoDate(todayIso, 3);
+    const addTestFormHtml = addTestOpen
+      ? `
+        <form id="weekAddTestForm" class="inline-form-strip">
+          <datalist id="weekPolishSubjects">
+            <option value="Matematyka"></option>
+            <option value="Informatyka"></option>
+            <option value="Fizyka"></option>
+            <option value="Język Polski"></option>
+            <option value="Język Angielski"></option>
+            <option value="Język Niemiecki"></option>
+            <option value="Historia"></option>
+            <option value="Geografia"></option>
+          </datalist>
+          <div class="grid-4">
+            <input type="text" id="weekNewExamSubject" list="weekPolishSubjects" class="input" placeholder="Subject" required>
+            <input type="text" id="weekNewExamTitle" class="input" placeholder="Topic / Title" required>
+            <input type="date" id="weekNewExamDate" class="input mono" value="${escapeHtml(defaultTestDate)}" required>
+            <select id="weekNewExamWeight" class="select">
+              <option value="3">Sprawdzian (6d lead)</option>
+              <option value="2" selected>Kartkówka (3d lead)</option>
+              <option value="1">Minor (1d lead)</option>
+            </select>
+          </div>
           <div class="row-between">
-            <div>
-              <span class="section-label">Reprogram Day</span>
-              <h3 style="margin: 2px 0 0; font-size: 16px;">${escapeHtml(selectedDay.weekday_name)} (${escapeHtml(selectedDay.date)})</h3>
-            </div>
+            <input type="text" id="weekNewExamScope" class="input" placeholder="Scope / chapters (optional)" style="flex: 1; min-width: 200px;">
             <div class="row-gap">
-              <button type="button" class="btn-ghost-sm" id="btnOpenDayInToday">Open in Today &rarr;</button>
-              <button type="button" class="btn-ghost-sm" id="btnResetDayOverride">Reset Default</button>
+              <button type="button" class="btn-elevated btn-elevated-sm" id="btnCancelAddTest">Cancel</button>
+              <button type="submit" class="btn-elevated-primary btn-elevated-sm">Save Test</button>
             </div>
           </div>
+        </form>`
+      : "";
 
-          <div class="grid-3">
-            <div class="stack-xs">
-              <label for="dayEditMode" class="section-label">Day Mode</label>
-              <select id="dayEditMode" class="select">${modeOpts}</select>
-            </div>
-            <div class="stack-xs">
-              <label for="dayEditFocusExam" class="section-label">Pin Exam Focus</label>
-              <select id="dayEditFocusExam" class="select">${examOpts}</select>
-            </div>
-            <div class="stack-xs">
-              <label for="dayEditNote" class="section-label">Note (optional)</label>
-              <input type="text" id="dayEditNote" class="input" value="${escapeHtml(ov.note || "")}" placeholder="e.g. Marek's birthday party">
-            </div>
-          </div>
+    const radarHtml = radarExams.length
+      ? radarExams
+          .map((ex) => {
+            if (editingExamId === ex.id) {
+              return `
+                <form class="inline-form-strip week-edit-exam-form" data-exam-id="${ex.id}">
+                  <div class="row-between">
+                    <span class="row-title">Edit ${escapeHtml(ex.subject)}</span>
+                    <button type="button" class="btn-elevated btn-elevated-sm" data-cancel-edit="${ex.id}">Cancel</button>
+                  </div>
+                  <div class="grid-3">
+                    <input type="text" class="input week-edit-title" value="${escapeHtml(ex.title)}" required>
+                    <input type="date" class="input mono week-edit-date" value="${escapeHtml(ex.exam_date)}" required>
+                    <select class="select week-edit-weight">
+                      <option value="3" ${ex.weight === 3 ? "selected" : ""}>Sprawdzian (6d lead)</option>
+                      <option value="2" ${ex.weight === 2 ? "selected" : ""}>Kartkówka (3d lead)</option>
+                      <option value="1" ${ex.weight === 1 ? "selected" : ""}>Minor (1d lead)</option>
+                    </select>
+                  </div>
+                  <div class="row-between">
+                    <input type="text" class="input week-edit-scope" value="${escapeHtml(ex.scope || "")}" placeholder="Topic scope / notes" style="flex: 1; min-width: 200px;">
+                    <button type="submit" class="btn-elevated-primary btn-elevated-sm">Save</button>
+                  </div>
+                </form>`;
+            }
 
-          <div class="stack-xs">
-            <div class="row-between">
-              <label class="row-gap" style="font-size: 12.5px; cursor: pointer;">
-                <input type="checkbox" id="dayEditCustomToggle" ${hasCustomMins ? "checked" : ""}>
-                <span>Override Available Study Minutes manually</span>
-              </label>
-              <span class="mono" style="font-size: 13px;" id="dayEditMinutesLabel">${sliderVal}m</span>
-            </div>
-            <div class="row-gap">
-              <input type="range" id="dayEditSlider" min="0" max="240" step="5" value="${sliderVal}" style="flex: 1;" ${hasCustomMins ? "" : "disabled"}>
-              <input type="number" id="dayEditMinutes" class="input mono" min="0" max="480" step="5" value="${sliderVal}" style="width: 90px;" ${hasCustomMins ? "" : "disabled"}>
-            </div>
-          </div>
+            const countdown = formatCountdown(ex._daysLeft);
+            const isSoon = ex._daysLeft <= 1;
+            const meta = [ex.exam_date, ex.scope].filter(Boolean).join(" · ");
 
-          <div class="row-end">
-            <button type="submit" class="btn-primary">Save &amp; Rebalance Week</button>
-          </div>
-        </form>`;
-    }
+            return `
+              <div class="hairline-row">
+                <div class="exam-countdown ${isSoon ? "is-soon" : ""}">${escapeHtml(countdown)}</div>
+                <div class="row-copy">
+                  <div class="row-title">${escapeHtml(ex.subject)} &mdash; ${escapeHtml(ex.title)}</div>
+                  <div class="row-meta mono">${escapeHtml(meta)}</div>
+                </div>
+                <div class="row-gap">
+                  <button type="button" class="btn-elevated btn-elevated-sm" data-focus-today="${ex.id}">Focus Today</button>
+                  <button type="button" class="btn-elevated btn-elevated-sm" data-edit-topic="${ex.id}">Edit Topic</button>
+                  <button type="button" class="btn-elevated-mint btn-elevated-sm" data-exam-done="${ex.id}">Done</button>
+                </div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="empty-line">No upcoming tests in the next 14 days.</div>`;
 
-    // Collapsible Weekly Anchors Editor
-    const anchorsByDay = WEEKDAYS.map((name, wd) => {
-      const list = anchors.filter((a) => a.weekday === wd);
-      const rows = list.length
-        ? list
-            .map(
-              (a) => `
-            <div class="anchor-row">
-              <div class="row-gap">
-                <span class="anchor-time">${escapeHtml(a.start_time)}–${escapeHtml(a.end_time)}</span>
-                <span>${escapeHtml(a.title)}</span>
-                <span class="badge">${escapeHtml(a.category)}</span>
-              </div>
-              <button type="button" class="btn-danger-sm" data-del-anchor="${escapeHtml(a.id)}">Delete</button>
-            </div>`
-            )
-            .join("")
-        : `<div class="muted-text" style="font-size: 12px;">No anchors</div>`;
-
-      return `
-        <div class="stack-xs">
-          <div class="section-label">${name}</div>
-          ${rows}
-        </div>`;
-    }).join("");
+    const capacityNote = summary.is_over_capacity
+      ? ` · ${Number(summary.over_capacity_minutes || 0)}m deferred`
+      : "";
 
     el.innerHTML = `
-      <div class="page-header">
+      <header class="page-header">
         <div class="page-title-group">
-          <h1 class="page-title">Dynamic Week Reprogrammer</h1>
-          <p class="page-subtitle mono">${escapeHtml(wp.week_start)} &rarr; ${escapeHtml(wp.week_end)} · ${summary.total_scheduled_min || 0}m planned / ${summary.total_remaining_capacity_min || 0}m remaining capacity</p>
+          <h1 class="page-title">Macro &middot; Week</h1>
+          <p class="page-subtitle mono">${escapeHtml(wp.week_start)} &rarr; ${escapeHtml(wp.week_end)} &middot; ${Number(summary.total_scheduled_min || 0)}m planned / ${Number(summary.total_remaining_capacity_min || 0)}m capacity${escapeHtml(capacityNote)}</p>
         </div>
         <div class="date-nav">
-          <button type="button" id="btnPrevWeek" title="Previous week ([)">&lt; Prev Week</button>
-          <button type="button" id="btnThisWeek" class="date-current" title="Jump to This Week (T)">This Week</button>
-          <button type="button" id="btnNextWeek" title="Next week (])">Next Week &gt;</button>
+          <button type="button" class="btn-elevated btn-elevated-sm" id="btnPrevWeek" title="Previous week ([)">&lt; Prev</button>
+          <button type="button" class="btn-elevated btn-elevated-sm date-current" id="btnThisWeek" title="Jump to This Week (T)">This Week</button>
+          <button type="button" class="btn-elevated btn-elevated-sm" id="btnNextWeek" title="Next week (])">Next &gt;</button>
         </div>
-      </div>
+      </header>
 
-      ${overCapBanner}
-
-      <div class="grid-4">${quotasHtml}</div>
-
-      <div class="week-grid">${daysGridHtml}</div>
-
-      ${editorHtml}
-
-      <div class="card stack-md">
-        <div class="row-between">
-          <div>
-            <span class="section-label">Schedule Foundation</span>
-            <h2 style="margin: 2px 0 0; font-size: 15px;">Edit My Weekly Anchors (${anchors.length})</h2>
-          </div>
-          <div class="row-gap">
-            <button type="button" class="btn-ghost-sm" id="btnToggleAnchors">${anchorsExpanded ? "Collapse" : "Expand Editor"}</button>
-          </div>
+      <section class="open-section" aria-label="7-Day Overview">
+        <div class="section-head">
+          <span class="section-label">7-Day Overview</span>
+          <span class="mono muted-num">Click a day to open Micro &middot; Today</span>
         </div>
+        <div class="week-columns">${columnsHtml}</div>
+      </section>
 
-        ${
-          anchorsExpanded
-            ? `<form id="addAnchorForm" class="card-elevated stack-sm">
-                 <div class="section-label">+ Add Anchor</div>
-                 <div class="grid-4">
-                   <select id="ancWeekday" class="select">
-                     ${WEEKDAYS.map((w, idx) => `<option value="${idx}">${w}</option>`).join("")}
-                   </select>
-                   <input type="time" id="ancStart" class="input mono" value="16:00" required>
-                   <input type="time" id="ancEnd" class="input mono" value="17:00" required>
-                   <select id="ancCategory" class="select">
-                     <option value="school">school</option>
-                     <option value="class">class</option>
-                     <option value="training">training</option>
-                     <option value="rest">rest</option>
-                     <option value="routine">routine</option>
-                     <option value="health">health</option>
-                     <option value="custom">custom</option>
-                   </select>
-                 </div>
-                 <div class="grid-2">
-                   <input type="text" id="ancTitle" class="input" placeholder="Anchor title (e.g. Physiotherapy / Boxing)" required>
-                   <input type="text" id="ancNotes" class="input" placeholder="Optional note">
-                 </div>
-                 <div class="row-between">
-                   <button type="button" class="btn-danger-sm" id="btnResetAnchors">Reset to Default Schedule</button>
-                   <button type="submit" class="btn-primary-sm">+ Add Anchor</button>
-                 </div>
-               </form>
-               <div class="grid-2">${anchorsByDay}</div>`
-            : `<p class="muted-text">Add, remove, or adjust school, online math, boxing, gym, and rest anchors without touching JSON files.</p>`
-        }
-      </div>
+      <section class="open-section" aria-label="Weekly Targets">
+        <div class="section-head">
+          <span class="section-label">Weekly Targets</span>
+          <span class="mono muted-num">${quotas.length} active</span>
+        </div>
+        <div class="hairline-list">${targetsHtml}</div>
+      </section>
+
+      <section class="open-section" aria-label="Upcoming Exam Radar">
+        <div class="section-head">
+          <span class="section-label">Upcoming Exam Radar &middot; Next 14 Days</span>
+          <button type="button" class="btn-elevated btn-elevated-sm" id="btnToggleAddTest">${addTestOpen ? "Close" : "+ Add Test"}</button>
+        </div>
+        ${addTestFormHtml}
+        <div class="hairline-list">${radarHtml}</div>
+      </section>
     `;
 
-    // Bind Week navigation
+    // Week navigation
     document.getElementById("btnPrevWeek")?.addEventListener("click", () => {
-      App().state.weekDate = App().shiftIsoDate(wp.week_start, -7);
-      App().state.selectedWeekDay = null;
+      App().state.weekDate = shiftIsoDate(wp.week_start, -7);
       load();
     });
     document.getElementById("btnThisWeek")?.addEventListener("click", () => {
-      App().state.weekDate = App().localIsoDate();
-      App().state.selectedWeekDay = App().localIsoDate();
+      App().state.weekDate = localIsoDate();
       load();
     });
     document.getElementById("btnNextWeek")?.addEventListener("click", () => {
-      App().state.weekDate = App().shiftIsoDate(wp.week_start, 7);
-      App().state.selectedWeekDay = null;
+      App().state.weekDate = shiftIsoDate(wp.week_start, 7);
       load();
     });
 
-    // Quota events
-    el.querySelectorAll("[data-q-bump]").forEach((btn) => {
-      btn.addEventListener("click", () =>
-        handleQuotaBump(btn.getAttribute("data-q-bump"), parseInt(btn.getAttribute("data-q-delta"), 10))
-      );
-    });
-    el.querySelectorAll("[data-edit-target]").forEach((btn) => {
+    // Open day in Micro · Today
+    el.querySelectorAll("[data-open-day]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const key = btn.getAttribute("data-edit-target");
-        editingTargetKey = editingTargetKey === key ? null : key;
-        render();
-      });
-    });
-    el.querySelectorAll("[data-save-target]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.getAttribute("data-save-target");
-        const val = document.getElementById(`inputQuotaTarget_${key}`)?.value;
-        handleQuotaTargetSave(key, val);
-      });
-    });
-
-    // Day card selection
-    el.querySelectorAll("[data-select-day]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        App().state.selectedWeekDay = btn.getAttribute("data-select-day");
-        render();
-      });
-    });
-
-    // Day override editor events
-    const form = document.getElementById("dayOverrideForm");
-    if (form) {
-      form.addEventListener("submit", handleSaveDayOverride);
-      const modeSel = document.getElementById("dayEditMode");
-      const customToggle = document.getElementById("dayEditCustomToggle");
-      const slider = document.getElementById("dayEditSlider");
-      const numInp = document.getElementById("dayEditMinutes");
-      const lbl = document.getElementById("dayEditMinutesLabel");
-
-      const syncMinutesDisplay = (val) => {
-        const clean = Math.max(0, parseInt(val, 10) || 0);
-        if (slider) slider.value = String(clean);
-        if (numInp) numInp.value = String(clean);
-        if (lbl) lbl.textContent = `${clean}m`;
-      };
-
-      customToggle?.addEventListener("change", () => {
-        const enabled = customToggle.checked;
-        if (slider) slider.disabled = !enabled;
-        if (numInp) numInp.disabled = !enabled;
-      });
-
-      modeSel?.addEventListener("change", () => {
-        if (!customToggle?.checked) {
-          const def = MODE_DEFAULT_MINS[modeSel.value];
-          if (def !== null && def !== undefined) {
-            syncMinutesDisplay(def);
-          } else if (selectedDay) {
-            syncMinutesDisplay(selectedDay.base_minutes || 60);
-          }
-        }
-      });
-
-      slider?.addEventListener("input", () => syncMinutesDisplay(slider.value));
-      numInp?.addEventListener("input", () => syncMinutesDisplay(numInp.value));
-
-      document.getElementById("btnResetDayOverride")?.addEventListener("click", () => {
-        handleClearDayOverride(form.dataset.date);
-      });
-      document.getElementById("btnOpenDayInToday")?.addEventListener("click", () => {
-        App().state.selectedDate = form.dataset.date;
+        App().state.selectedDate = btn.getAttribute("data-open-day");
         App().switchView("today");
       });
-    }
+    });
 
-    // Anchors editor events
-    document.getElementById("btnToggleAnchors")?.addEventListener("click", () => {
-      anchorsExpanded = !anchorsExpanded;
+    // Weekly targets
+    el.querySelectorAll("[data-quota-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-quota-key");
+        const delta = parseInt(btn.getAttribute("data-quota-delta"), 10) || 1;
+        handleQuotaBump(key, delta);
+      });
+    });
+
+    // Add test toggle & submit
+    document.getElementById("btnToggleAddTest")?.addEventListener("click", () => {
+      addTestOpen = !addTestOpen;
       render();
     });
-    document.getElementById("addAnchorForm")?.addEventListener("submit", handleAddAnchor);
-    document.getElementById("btnResetAnchors")?.addEventListener("click", handleResetAnchors);
-    el.querySelectorAll("[data-del-anchor]").forEach((btn) => {
-      btn.addEventListener("click", () => handleDeleteAnchor(btn.getAttribute("data-del-anchor")));
+    document.getElementById("btnCancelAddTest")?.addEventListener("click", () => {
+      addTestOpen = false;
+      render();
+    });
+    document.getElementById("weekAddTestForm")?.addEventListener("submit", handleAddTest);
+
+    // Exam radar actions
+    el.querySelectorAll("[data-focus-today]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        App().focusExamToday(parseInt(btn.getAttribute("data-focus-today"), 10));
+      });
+    });
+    el.querySelectorAll("[data-edit-topic]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = parseInt(btn.getAttribute("data-edit-topic"), 10);
+        editingExamId = editingExamId === id ? null : id;
+        render();
+      });
+    });
+    el.querySelectorAll("[data-cancel-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingExamId = null;
+        render();
+      });
+    });
+    el.querySelectorAll(".week-edit-exam-form").forEach((form) => {
+      form.addEventListener("submit", handleSaveExamEdit);
+    });
+    el.querySelectorAll("[data-exam-done]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleMarkExamDone(parseInt(btn.getAttribute("data-exam-done"), 10));
+      });
     });
   }
 

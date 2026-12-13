@@ -1,5 +1,5 @@
-// Harness Execution OS v2 - Service Worker (v2.0)
-const CACHE_NAME = 'harness-v2.0';
+// Harness Execution OS v3 - Service Worker (v3.0)
+const CACHE_NAME = 'harness-v3.0';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -8,13 +8,14 @@ const STATIC_ASSETS = [
   '/apple-touch-icon.png',
   '/icon-192.png',
   '/icon-512.png',
-  '/css/app.css?v=2.0',
-  '/js/v2/api_client.js?v=2.0',
-  '/js/v2/today_view.js?v=2.0',
-  '/js/v2/week_view.js?v=2.0',
-  '/js/v2/exams_view.js?v=2.0',
-  '/js/v2/tum_view.js?v=2.0',
-  '/js/v2/app.js?v=2.0'
+  '/css/app.css?v=3.0',
+  '/js/v2/api_client.js?v=3.0',
+  '/js/v2/hub_view.js?v=3.0',
+  '/js/v2/today_view.js?v=3.0',
+  '/js/v2/week_view.js?v=3.0',
+  '/js/v2/tum_view.js?v=3.0',
+  '/js/v2/logs_view.js?v=3.0',
+  '/js/v2/app.js?v=3.0'
 ];
 
 self.addEventListener('install', (event) => {

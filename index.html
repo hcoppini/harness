@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>HARNESS // Execution OS v2</title>
+  <title>HARNESS // Execution OS</title>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-touch-fullscreen" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Harness">
-  <meta name="theme-color" content="#0b0d12">
+  <meta name="theme-color" content="#000000">
   <meta name="description" content="Capacity-first Execution OS for TUM Heilbronn 2028 Aspirants">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="favicon.png">
@@ -17,92 +17,61 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=2.0">
+  <link rel="stylesheet" href="css/app.css?v=3.0">
 </head>
 <body>
   <div class="app-shell">
-    <!-- Desktop Sidebar (220px) -->
-    <aside class="sidebar" id="appSidebar" aria-label="Primary Navigation">
-      <div class="sidebar-brand" data-nav-home="today" role="button" tabindex="0">
-        <div class="brand-mark"></div>
-        <div class="brand-copy">
+    <!-- Single-Row Top Bar -->
+    <header class="topbar" id="appTopbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand" data-nav-home="hub" role="button" tabindex="0" aria-label="Harness Home">
+          <svg class="brand-geom" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="13" height="13" rx="2.5" stroke="#FFFFFF" stroke-width="1.4" />
+            <line x1="5" y1="4.5" x2="5" y2="11.5" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" />
+            <line x1="11" y1="4.5" x2="11" y2="11.5" stroke="#24BA91" stroke-width="1.4" stroke-linecap="round" />
+            <line x1="5" y1="8" x2="11" y2="8" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
           <span class="brand-name">HARNESS</span>
-          <span class="brand-sub">Execution OS v2</span>
         </div>
-      </div>
 
-      <nav class="sidebar-nav" id="sidebarNav">
-        <button type="button" class="nav-item active" data-view="today">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9"></circle>
-            <polyline points="12 7 12 12 15.5 14"></polyline>
-          </svg>
-          <span class="nav-label">Today</span>
-          <kbd class="kbd-hint">1</kbd>
-        </button>
-        <button type="button" class="nav-item" data-view="week">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="17" rx="2"></rect>
-            <line x1="16" y1="2" x2="16" y2="6"></line>
-            <line x1="8" y1="2" x2="8" y2="6"></line>
-            <line x1="3" y1="10" x2="21" y2="10"></line>
-          </svg>
-          <span class="nav-label">Week</span>
-          <kbd class="kbd-hint">2</kbd>
-        </button>
-        <button type="button" class="nav-item" data-view="exams">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 11l3 3L22 4"></path>
-            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-          </svg>
-          <span class="nav-label">Tests &amp; Debt</span>
-          <kbd class="kbd-hint">3</kbd>
-        </button>
-        <button type="button" class="nav-item" data-view="tum">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-          </svg>
-          <span class="nav-label">TUM Reality</span>
-          <kbd class="kbd-hint">4</kbd>
-        </button>
-      </nav>
+        <nav class="topbar-nav" id="topbarNav" aria-label="Primary Navigation">
+          <button type="button" class="nav-tab active" data-view="hub">
+            <span>Hub</span>
+            <kbd class="kbd-hint">1</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="today">
+            <span>Micro &middot; Today</span>
+            <kbd class="kbd-hint">2</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="week">
+            <span>Macro &middot; Week</span>
+            <kbd class="kbd-hint">3</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="longrun">
+            <span>Long Run</span>
+            <kbd class="kbd-hint">4</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="logs">
+            <span>Logs &amp; Plans</span>
+            <kbd class="kbd-hint">5</kbd>
+          </button>
+        </nav>
 
-      <div class="sidebar-footer">
-        <button type="button" class="vulcan-pill" id="sidebarVulcanPill" title="Open Tests &amp; Vulcan Sync">
-          <span class="status-dot" id="sidebarVulcanDot"></span>
-          <span class="vulcan-pill-copy">
-            <span class="vulcan-pill-title" id="sidebarVulcanText">Vulcan Sync</span>
-            <span class="vulcan-pill-sub" id="sidebarVulcanSub">Checking...</span>
-          </span>
-        </button>
-        <div class="sidebar-tools">
-          <button type="button" class="btn-icon-subtle" id="btnApiKeyModal" title="Set X-Harness-Key (Hosted Auth)">Key</button>
-          <button type="button" class="btn-icon-subtle" id="btnHardReload" title="Clear SW Cache &amp; Reload (v2.0)">Reload v2.0</button>
+        <div class="topbar-tools">
+          <button type="button" class="topbar-meta-btn" id="topbarVulcanBtn" title="Open Logs &amp; Plans">Vulcan</button>
+          <button type="button" class="topbar-meta-btn" id="btnApiKeyModal" title="Set X-Harness-Key">Key</button>
+          <button type="button" class="topbar-meta-btn" id="btnHardReload" title="Clear SW Cache &amp; Reload (v3.0)">Reload</button>
         </div>
-      </div>
-    </aside>
-
-    <!-- Mobile Compact Top Bar (under 768px) -->
-    <header class="mobile-topbar" id="mobileTopbar">
-      <div class="mobile-brand">
-        <div class="brand-mark"></div>
-        <span class="brand-name">HARNESS</span>
-        <span class="brand-version">v2</span>
-      </div>
-      <div class="mobile-topbar-right">
-        <button type="button" class="vulcan-mini-pill" id="mobileVulcanPill">
-          <span class="status-dot" id="mobileVulcanDot"></span>
-          <span id="mobileVulcanText">Vulcan</span>
-        </button>
       </div>
     </header>
 
-    <!-- Main Content Views (4 Focused Surfaces) -->
+    <!-- Main Content Views (5 Focused Horizons) -->
     <main class="main-viewport" id="mainViewport">
-      <section id="view-today" class="view-panel active" data-view-panel="today" aria-label="Today Execution"></section>
-      <section id="view-week" class="view-panel" data-view-panel="week" aria-label="Week Reprogrammer" hidden></section>
-      <section id="view-exams" class="view-panel" data-view-panel="exams" aria-label="Tests and Catch-Up Debt" hidden></section>
-      <section id="view-tum" class="view-panel" data-view-panel="tum" aria-label="TUM 2028 Reality Scoreboard" hidden></section>
+      <section id="view-hub" class="view-panel active" data-view-panel="hub" aria-label="Hub Overview"></section>
+      <section id="view-today" class="view-panel" data-view-panel="today" aria-label="Micro Today Execution" hidden></section>
+      <section id="view-week" class="view-panel" data-view-panel="week" aria-label="Macro Week Overview" hidden></section>
+      <section id="view-longrun" class="view-panel" data-view-panel="longrun" aria-label="Long Run Roadmap" hidden></section>
+      <section id="view-logs" class="view-panel" data-view-panel="logs" aria-label="Logs and Plans" hidden></section>
     </main>
   </div>
 
@@ -111,14 +80,14 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="apiKeyModalTitle">
       <div class="modal-head">
         <h3 id="apiKeyModalTitle">API Access Key</h3>
-        <button type="button" class="btn-ghost-sm" id="btnCloseApiKeyModal" aria-label="Close">&times;</button>
+        <button type="button" class="btn-elevated btn-elevated-sm" id="btnCloseApiKeyModal" aria-label="Close">&times;</button>
       </div>
       <p class="muted-text">Optional <code>X-Harness-Key</code> stored locally in this browser for hosted deployments.</p>
       <form id="apiKeyForm" class="stack-sm">
         <input type="password" id="apiKeyInput" class="input" placeholder="Enter HARNESS_API_KEY (leave blank if local)" autocomplete="off">
         <div class="row-end">
-          <button type="button" class="btn-ghost-sm" id="btnClearApiKey">Clear</button>
-          <button type="submit" class="btn-primary-sm">Save Key</button>
+          <button type="button" class="btn-elevated btn-elevated-sm" id="btnClearApiKey">Clear</button>
+          <button type="submit" class="btn-elevated-primary btn-elevated-sm">Save Key</button>
         </div>
       </form>
     </div>
@@ -129,15 +98,24 @@
 
   <!-- Mobile Bottom Tab Bar (under 768px) -->
   <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="Mobile Navigation">
-    <button type="button" class="mobile-nav-tab active" data-view="today" aria-label="Today">
-      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <button type="button" class="mobile-nav-tab active" data-view="hub" aria-label="Hub">
+      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+      </svg>
+      <span class="mobile-tab-label">Hub</span>
+    </button>
+    <button type="button" class="mobile-nav-tab" data-view="today" aria-label="Today">
+      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"></circle>
         <polyline points="12 7 12 12 15.5 14"></polyline>
       </svg>
       <span class="mobile-tab-label">Today</span>
     </button>
     <button type="button" class="mobile-nav-tab" data-view="week" aria-label="Week">
-      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="4" width="18" height="17" rx="2"></rect>
         <line x1="16" y1="2" x2="16" y2="6"></line>
         <line x1="8" y1="2" x2="8" y2="6"></line>
@@ -145,28 +123,33 @@
       </svg>
       <span class="mobile-tab-label">Week</span>
     </button>
-    <button type="button" class="mobile-nav-tab" data-view="exams" aria-label="Tests &amp; Debt">
-      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 11l3 3L22 4"></path>
-        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-      </svg>
-      <span class="mobile-tab-label">Tests</span>
-    </button>
-    <button type="button" class="mobile-nav-tab" data-view="tum" aria-label="TUM Reality">
-      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <button type="button" class="mobile-nav-tab" data-view="longrun" aria-label="Long Run">
+      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
       </svg>
-      <span class="mobile-tab-label">TUM</span>
+      <span class="mobile-tab-label">Long Run</span>
+    </button>
+    <button type="button" class="mobile-nav-tab" data-view="logs" aria-label="Logs">
+      <svg class="mobile-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="8" y1="6" x2="21" y2="6"></line>
+        <line x1="8" y1="12" x2="21" y2="12"></line>
+        <line x1="8" y1="18" x2="21" y2="18"></line>
+        <line x1="3" y1="6" x2="3.01" y2="6"></line>
+        <line x1="3" y1="12" x2="3.01" y2="12"></line>
+        <line x1="3" y1="18" x2="3.01" y2="18"></line>
+      </svg>
+      <span class="mobile-tab-label">Logs</span>
     </button>
   </nav>
 
-  <!-- Harness v2 Modules -->
-  <script src="js/v2/api_client.js?v=2.0"></script>
-  <script src="js/v2/today_view.js?v=2.0"></script>
-  <script src="js/v2/week_view.js?v=2.0"></script>
-  <script src="js/v2/exams_view.js?v=2.0"></script>
-  <script src="js/v2/tum_view.js?v=2.0"></script>
-  <script src="js/v2/app.js?v=2.0"></script>
+  <!-- Harness v3 Modules -->
+  <script src="js/v2/api_client.js?v=3.0"></script>
+  <script src="js/v2/hub_view.js?v=3.0"></script>
+  <script src="js/v2/today_view.js?v=3.0"></script>
+  <script src="js/v2/week_view.js?v=3.0"></script>
+  <script src="js/v2/tum_view.js?v=3.0"></script>
+  <script src="js/v2/logs_view.js?v=3.0"></script>
+  <script src="js/v2/app.js?v=3.0"></script>
   <script>
     if ('serviceWorker' in navigator) {
       let refreshing = false;
@@ -178,7 +161,7 @@
       });
 
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js?v=2.0').then((reg) => {
+        navigator.serviceWorker.register('/sw.js?v=3.0').then((reg) => {
           reg.update();
           if (reg.waiting) {
             reg.waiting.postMessage({ type: 'SKIP_WAITING' });
