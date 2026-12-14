@@ -1751,6 +1751,43 @@ def v2_log_study_session():
     return jsonify({"session": session, "updated_quota": updated_quota, "today_plan": today_plan}), 201
 
 
+@app.route("/api/v2/study-sessions/<int:session_id>", methods=["DELETE"])
+def v2_delete_study_session(session_id: int):
+    deleted = week_service.delete_study_session(session_id)
+    if not deleted:
+        return jsonify({"error": f"Study session {session_id} not found"}), 404
+
+    date_iso = str(deleted.get("date") or datetime.now().strftime("%Y-%m-%d"))[:10]
+    category = str(deleted.get("category") or "").strip().lower()
+    minutes = int(deleted.get("minutes") or 0)
+    cat_map = {
+        "math_homework": "math_homework",
+        "coding_club": "coding_club",
+        "catchup_debt": "catchup_debt",
+        "german_vocab": "german_vocab",
+        "german": "german_vocab",
+    }
+    quota_key = cat_map.get(category)
+    if quota_key:
+        if quota_key in ("coding_club", "german_vocab") and minutes > 0:
+            delta = -minutes
+        elif quota_key == "catchup_debt":
+            delta = -1
+        elif quota_key == "math_homework" and minutes > 0:
+            delta = -max(1, minutes // capacity_planner.MATH_MIN_PER_EX)
+        else:
+            delta = 0
+        if delta:
+            try:
+                week_service.update_quota_progress(date_iso, quota_key, delta=delta)
+            except ValueError:
+                pass
+
+    _schedule_background_sync()
+    today_plan = capacity_planner.build_today_plan(date_iso)
+    return jsonify({"deleted": deleted, "today_plan": today_plan}), 200
+
+
 @app.route("/api/v2/exams", methods=["GET", "POST"])
 def v2_exams():
     if request.method == "GET":

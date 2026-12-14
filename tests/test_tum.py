@@ -134,17 +134,17 @@ def test_metro_roadmap_sqlite_deliverable_overlay(test_db):
         """
         INSERT INTO station_deliverable_progress
         (station_id, stream, title, total_required, completed_count, unit_label, is_completed)
-        VALUES ('nov-2026', 'Physical', 'Consistency streak', 30, 7, 'days', 0)
+        VALUES ('dec-2026', 'Physical', 'Consistency streak', 30, 7, 'days', 0)
         """
     )
     test_db.commit()
 
     roadmap = tum_service.get_metro_roadmap(conn=test_db)
-    nov_station = next(s for s in roadmap["stations"] if s["id"] == "nov-2026")
-    phys_counts = nov_station.get("deliverable_counts", {}).get("Physical")
+    dec_station = next(s for s in roadmap["stations"] if s["id"] == "dec-2026")
+    phys_counts = dec_station.get("deliverable_counts", {}).get("Physical")
     assert phys_counts is not None
-    assert phys_counts["count"] == 4
-    assert phys_counts["total"] == 4  # Reconciled with leveled Nov 24-30 4-session core training ceiling
+    assert phys_counts["count"] == 6
+    assert phys_counts["total"] == 6  # Reconciled with Dec 13-23 6-session core training ceiling
 
 
 def test_metro_roadmap_sidequests_optional_and_toggleable():
@@ -153,17 +153,17 @@ def test_metro_roadmap_sidequests_optional_and_toggleable():
     orig_content = orig_file.read_text(encoding="utf-8")
     try:
         roadmap = tum_service.get_metro_roadmap()
-        nov_station = next(s for s in roadmap["stations"] if s["id"] == "nov-2026")
-        sidequests = nov_station.get("sidequests", [])
+        dec_station = next(s for s in roadmap["stations"] if s["id"] == "dec-2026")
+        sidequests = dec_station.get("sidequests", [])
         assert len(sidequests) >= 2
         sq_id = sidequests[0]["id"]
 
-        res_on = tum_service.toggle_station_sidequest("nov-2026", sq_id)
+        res_on = tum_service.toggle_station_sidequest("dec-2026", sq_id)
         assert res_on["success"] is True
         assert res_on["is_completed"] is True
         assert sq_id in res_on["completed_sidequests"]
 
-        res_off = tum_service.toggle_station_sidequest("nov-2026", sq_id)
+        res_off = tum_service.toggle_station_sidequest("dec-2026", sq_id)
         assert res_off["success"] is True
         assert res_off["is_completed"] is False
         assert sq_id not in res_off["completed_sidequests"]

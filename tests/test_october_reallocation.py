@@ -40,13 +40,13 @@ def test_station_states_and_reallocation():
     assert "Academics" in stations["oct-2026"].get("passed_over_deliverables", [])
 
     assert "nov-2026" in stations
-    assert stations["nov-2026"]["status"] == "active"
-    assert stations["nov-2026"]["deliverable_counts"]["Academics"]["total"] == 40
-    assert stations["nov-2026"]["deliverable_counts"]["Physical"]["total"] == 4
-    assert len(stations["nov-2026"].get("sidequests", [])) >= 2
+    assert stations["nov-2026"]["status"] == "completed"
 
-    # Dec 2026 (school grades lock + break Sidequests, 3 weeks x 40 math exercises)
-    assert stations["dec-2026"]["deliverable_counts"]["Academics"]["total"] == 120
+    # Dec 2026 is the active Harness Day 1 station (Dec 13, 2026)
+    assert "dec-2026" in stations
+    assert stations["dec-2026"]["status"] == "active"
+    assert stations["dec-2026"]["deliverable_counts"]["Math Defense"]["total"] == 40
+    assert stations["dec-2026"]["deliverable_counts"]["Physical"]["total"] == 6
     assert len(stations["dec-2026"].get("sidequests", [])) >= 2
 
     # Year 3 final & Summer vacation acceleration (Programming moves to Summer/Break)

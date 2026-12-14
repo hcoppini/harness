@@ -30,6 +30,10 @@
       ]);
       App().state.tumData = tumRes;
       App().state.metroData = metroRes;
+      if (expandedStationId === null && metroRes && Array.isArray(metroRes.stations)) {
+        const activeSt = metroRes.stations.find((s) => findStationStatus(s) === "active");
+        if (activeSt) expandedStationId = activeSt.id;
+      }
       render();
     } catch (err) {
       el.innerHTML = `
@@ -103,6 +107,50 @@
     } catch (_) {}
   }
 
+  async function handleToggleDeliverable(stationId, key) {
+    try {
+      await API().toggleMetroDeliverable(stationId, key);
+      App().state.metroData = await API().getMetro();
+      render();
+    } catch (_) {}
+  }
+
+  async function handleToggleSidequest(stationId, sqId) {
+    try {
+      await API().toggleMetroSidequest(stationId, sqId);
+      App().state.metroData = await API().getMetro();
+      render();
+    } catch (_) {}
+  }
+
+  async function handleAdvanceStation(stationId) {
+    try {
+      const res = await API().advanceMetroStation(stationId, true);
+      App().state.metroData = await API().getMetro();
+      const nextActive = (App().state.metroData.stations || []).find((s) => findStationStatus(s) === "active");
+      if (nextActive) expandedStationId = nextActive.id;
+      App().showToast(res && res.next_station ? `Advanced to ${res.next_station}` : "Advanced to next milestone");
+      render();
+    } catch (_) {}
+  }
+
+  async function handleSetStationActive(stationId) {
+    try {
+      const stations = (App().state.metroData && App().state.metroData.stations) || [];
+      const currentActive = stations.find((s) => findStationStatus(s) === "active" && s.id !== stationId);
+      if (currentActive) {
+        const curIdx = stations.findIndex((s) => s.id === currentActive.id);
+        const tgtIdx = stations.findIndex((s) => s.id === stationId);
+        await API().setMetroStationStatus(currentActive.id, tgtIdx > curIdx ? "completed" : "upcoming");
+      }
+      await API().setMetroStationStatus(stationId, "active");
+      App().state.metroData = await API().getMetro();
+      expandedStationId = stationId;
+      App().showToast("Active milestone updated");
+      render();
+    } catch (_) {}
+  }
+
   function findStationStatus(station) {
     const st = String(station.status || "").toLowerCase();
     if (st === "completed") return "completed";
@@ -168,8 +216,11 @@
             const deliverables = st.deliverables || {};
             const delivKeys = Object.keys(deliverables);
             const completedKeys = new Set(st.completed_deliverables || []);
+            const completedSqs = new Set(st.completed_sidequests || []);
+            const sidequests = Array.isArray(st.sidequests) ? st.sidequests : [];
             const counts = st.deliverable_counts || {};
             const doneDelivCount = delivKeys.filter((k) => completedKeys.has(k)).length;
+            const delivPct = delivKeys.length ? Math.round((doneDelivCount / delivKeys.length) * 100) : 0;
 
             const showPhase = st.phase && st.phase !== lastPhase;
             if (st.phase) lastPhase = st.phase;
@@ -182,7 +233,7 @@
                   : "Upcoming";
 
             const delivSummary = delivKeys.length
-              ? `${doneDelivCount}/${delivKeys.length} deliverables`
+              ? `${doneDelivCount}/${delivKeys.length}`
               : "";
 
             const expandedHtml = isExpanded
@@ -191,32 +242,70 @@
                   ${st.objective ? `<div class="muted-text">${escapeHtml(st.objective)}</div>` : ""}
                   ${
                     delivKeys.length
-                      ? delivKeys
-                          .map((k) => {
-                            const isDone = completedKeys.has(k);
-                            const c = counts[k];
-                            const progressNote = c
-                              ? `${c.count}/${c.total} ${c.unit || ""}`.trim()
-                              : isDone
-                                ? "Done"
-                                : "Open";
-                            return `
-                              <div class="row-between" style="align-items: baseline;">
-                                <div class="row-copy">
-                                  <div class="row-title" style="font-size: 13px;">${escapeHtml(k)}</div>
-                                  <div class="row-meta">${escapeHtml(deliverables[k])}</div>
-                                </div>
-                                <span class="mono muted-num" style="${isDone ? "color: var(--mint-bright);" : ""}">${escapeHtml(progressNote)}</span>
-                              </div>`;
-                          })
-                          .join("")
+                      ? `
+                        <div class="roadmap-progress-wrap">
+                          <div class="hairline-track">
+                            <div class="hairline-fill" style="width: ${delivPct}%;"></div>
+                          </div>
+                          <span class="mono muted-num">${doneDelivCount}/${delivKeys.length} · ${delivPct}%</span>
+                        </div>
+                        <div class="roadmap-checklist">
+                          ${delivKeys
+                            .map((k) => {
+                              const isDone = completedKeys.has(k);
+                              const c = counts[k];
+                              const progressNote = c && !isDone
+                                ? `${c.count}/${c.total} ${c.unit || ""}`.trim()
+                                : isDone
+                                  ? "Done"
+                                  : "";
+                              return `
+                                <div class="roadmap-check-row ${isDone ? "is-done-row" : ""}">
+                                  <button type="button" role="checkbox" aria-checked="${isDone ? "true" : "false"}" class="check-box ${isDone ? "is-checked" : ""}" data-toggle-deliv-station="${escapeHtml(st.id)}" data-toggle-deliv-key="${escapeHtml(k)}" title="Toggle ${escapeHtml(k)}">${isDone ? "&#10003;" : ""}</button>
+                                  <div class="row-copy">
+                                    <div class="row-title ${isDone ? "is-done-title" : ""}" style="font-size: 13.5px;">${escapeHtml(k)}</div>
+                                    <div class="row-meta">${escapeHtml(deliverables[k])}</div>
+                                  </div>
+                                  ${progressNote ? `<span class="mono muted-num" style="${isDone ? "color: var(--mint-bright);" : ""}">${escapeHtml(progressNote)}</span>` : ""}
+                                </div>`;
+                            })
+                            .join("")}
+                        </div>`
                       : `<div class="muted-text">No deliverables listed.</div>`
                   }
                   ${
-                    st.next_action
-                      ? `<div class="quiet-footnote">Next move: ${escapeHtml(st.next_action)}</div>`
+                    sidequests.length
+                      ? `
+                        <div class="roadmap-sidequests">
+                          <div class="section-label" style="margin-bottom: 4px;">Optional Sidequests</div>
+                          ${sidequests
+                            .map((sq) => {
+                              const sqDone = completedSqs.has(sq.id);
+                              return `
+                                <div class="roadmap-check-row ${sqDone ? "is-done-row" : ""}">
+                                  <button type="button" role="checkbox" aria-checked="${sqDone ? "true" : "false"}" class="check-box ${sqDone ? "is-checked" : ""}" data-toggle-sq-station="${escapeHtml(st.id)}" data-toggle-sq-id="${escapeHtml(sq.id)}" title="Toggle ${escapeHtml(sq.title)}">${sqDone ? "&#10003;" : ""}</button>
+                                  <div class="row-copy">
+                                    <div class="row-title ${sqDone ? "is-done-title" : ""}" style="font-size: 13px;">${escapeHtml(sq.title)}</div>
+                                    <div class="row-meta">${escapeHtml(sq.detail || "")}</div>
+                                  </div>
+                                </div>`;
+                            })
+                            .join("")}
+                        </div>`
                       : ""
                   }
+                  <div class="roadmap-station-actions">
+                    ${
+                      stStatus === "active"
+                        ? `<button type="button" class="btn-elevated-mint btn-elevated-sm" data-advance-station="${escapeHtml(st.id)}">Complete &amp; Advance &rarr;</button>`
+                        : `<button type="button" class="btn-elevated btn-elevated-sm" data-activate-station="${escapeHtml(st.id)}">Set Active Milestone</button>`
+                    }
+                    ${
+                      st.next_action
+                        ? `<span class="quiet-footnote" style="margin: 0;">${escapeHtml(st.next_action)}</span>`
+                        : ""
+                    }
+                  </div>
                 </div>`
               : "";
 
@@ -224,11 +313,11 @@
               <div class="roadmap-node ${nodeCls}">
                 ${showPhase ? `<div class="section-label roadmap-station-phase" style="margin-bottom: 4px;">${escapeHtml(st.phase)}</div>` : ""}
                 <button type="button" class="roadmap-station-btn" data-station-id="${escapeHtml(st.id)}" aria-expanded="${isExpanded}">
-                  <div>
-                    <span class="mono muted-num" style="margin-right: 10px;">${escapeHtml(st.month_label || st.date || "")}</span>
+                  <div class="roadmap-station-left">
+                    <span class="mono muted-num roadmap-station-date">${escapeHtml(st.month_label || st.date || "")}</span>
                     <span class="roadmap-station-title">${escapeHtml(st.name || st.id)}</span>
                   </div>
-                  <span class="mono muted-num" style="${stStatus === "completed" ? "color: var(--mint-bright);" : stStatus === "active" ? "color: var(--text-primary);" : ""}">
+                  <span class="mono muted-num roadmap-station-meta" style="${stStatus === "completed" ? "color: var(--mint-bright);" : stStatus === "active" ? "color: var(--text-primary);" : ""}">
                     ${escapeHtml([delivSummary, statusText].filter(Boolean).join(" · "))} ${isExpanded ? "▾" : "›"}
                   </span>
                 </button>
@@ -392,8 +481,8 @@
 
       <section class="open-section hairline-top" aria-label="Visual Milestone Roadmap">
         <div class="section-head">
-          <span class="section-label">Milestone Roadmap</span>
-          <span class="mono muted-num">${completedCount} / ${stations.length} stations completed</span>
+          <span class="section-label">Milestone Roadmap &middot; Day 1: Dec 13, 2026</span>
+          <span class="mono muted-num">${completedCount} / ${stations.length} completed</span>
         </div>
         <div class="roadmap-timeline">${roadmapHtml}</div>
       </section>
@@ -455,6 +544,36 @@
         const sid = btn.getAttribute("data-station-id");
         expandedStationId = expandedStationId === sid ? null : sid;
         render();
+      });
+    });
+
+    // Deliverable & sidequest checkboxes
+    el.querySelectorAll("[data-toggle-deliv-station]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleToggleDeliverable(
+          btn.getAttribute("data-toggle-deliv-station"),
+          btn.getAttribute("data-toggle-deliv-key")
+        );
+      });
+    });
+    el.querySelectorAll("[data-toggle-sq-station]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleToggleSidequest(
+          btn.getAttribute("data-toggle-sq-station"),
+          btn.getAttribute("data-toggle-sq-id")
+        );
+      });
+    });
+
+    // Station progression controls
+    el.querySelectorAll("[data-advance-station]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleAdvanceStation(btn.getAttribute("data-advance-station"));
+      });
+    });
+    el.querySelectorAll("[data-activate-station]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleSetStationActive(btn.getAttribute("data-activate-station"));
       });
     });
 

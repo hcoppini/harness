@@ -361,8 +361,8 @@ const briefHtml = sandbox.Today.renderStudyBriefBanner({
   },
 });
 const breakHtml = sandbox.Today.renderStudyBriefBanner({ mode: "BREAK" });
-const novStation = roadmap.stations.find((s) => s.id === "nov-2026");
-const sqHtml = sandbox.MetroMap.renderStationSidequestsHtml(novStation);
+const decStation = roadmap.stations.find((s) => s.id === "dec-2026");
+const sqHtml = sandbox.MetroMap.renderStationSidequestsHtml(decStation);
 
 console.log(JSON.stringify({
   hasStudyBrief: briefHtml.includes("TONIGHT'S STUDY BRIEF") && briefHtml.includes("DO NOW") && briefHtml.includes("HEAD START") && briefHtml.includes("PARKED TONIGHT"),

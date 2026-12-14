@@ -662,6 +662,30 @@ def get_study_sessions(
     return result
 
 
+def delete_study_session(
+    session_id: int,
+    conn: Optional[sqlite3.Connection] = None,
+) -> Optional[Dict[str, Any]]:
+    """Deletes a study session by ID (used for Undo) and returns the deleted record."""
+    close_conn = False
+    if conn is None:
+        conn = get_connection()
+        close_conn = True
+
+    ensure_week_tables(conn)
+    row = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (int(session_id),)).fetchone()
+    if not row:
+        if close_conn:
+            conn.close()
+        return None
+    deleted = dict(row)
+    conn.execute("DELETE FROM study_sessions WHERE id = ?", (int(session_id),))
+    conn.commit()
+    if close_conn:
+        conn.close()
+    return deleted
+
+
 EXCEPTION_KIND_TO_MODE: Dict[str, str] = {
     "holiday": "rest",
     "sick": "rest",

@@ -42,36 +42,36 @@ def autonomous_env(tmp_path, monkeypatch):
 
 def test_zero_touch_calendar_month_rollover(autonomous_env):
     """
-    Simulates calendar progressing from Nov 2026 into Dec 2026 without user touching code.
-    Verifies that get_active_station_id() automatically marks Nov completed and Dec active.
+    Simulates calendar progressing from Dec 2026 into Jan 2027 without user touching code.
+    Verifies that get_active_station_id() automatically marks Dec completed and Jan active.
     """
     conn = autonomous_env["conn"]
     metro_file = autonomous_env["metro_file"]
 
-    # In November 2026, active station is nov-2026
-    fake_nov = datetime(2026, 11, 25, 10, 0, 0)
-    with patch("engine.kill_list_controller.datetime") as mock_dt:
-        mock_dt.now.return_value = fake_nov
-        mock_dt.strptime = datetime.strptime
-        active_id = kill_list_controller.get_active_station_id(conn=conn)
-        assert active_id == "nov-2026"
-
-    # Now simulate time rolling into December 1, 2026
-    fake_dec = datetime(2026, 12, 1, 8, 0, 0)
+    # In December 2026, active station is dec-2026
+    fake_dec = datetime(2026, 12, 15, 10, 0, 0)
     with patch("engine.kill_list_controller.datetime") as mock_dt:
         mock_dt.now.return_value = fake_dec
         mock_dt.strptime = datetime.strptime
-        active_id_dec = kill_list_controller.get_active_station_id(conn=conn)
-        assert active_id_dec == "dec-2026"
+        active_id = kill_list_controller.get_active_station_id(conn=conn)
+        assert active_id == "dec-2026"
+
+    # Now simulate time rolling into January 2, 2027
+    fake_jan = datetime(2027, 1, 2, 8, 0, 0)
+    with patch("engine.kill_list_controller.datetime") as mock_dt:
+        mock_dt.now.return_value = fake_jan
+        mock_dt.strptime = datetime.strptime
+        active_id_jan = kill_list_controller.get_active_station_id(conn=conn)
+        assert active_id_jan == "jan-2027"
 
     # Verify metro_roadmap.json on disk was automatically updated
     with open(metro_file, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    nov_st = next(s for s in data["stations"] if s["id"] == "nov-2026")
     dec_st = next(s for s in data["stations"] if s["id"] == "dec-2026")
-    assert nov_st["status"] == "completed"
-    assert dec_st["status"] == "active"
+    jan_st = next(s for s in data["stations"] if s["id"] == "jan-2027")
+    assert dec_st["status"] == "completed"
+    assert jan_st["status"] == "active"
 
 
 def test_smart_catch_up_redistribution_and_capacity_ceilings(autonomous_env):

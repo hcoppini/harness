@@ -279,7 +279,16 @@
     }
     try {
       await API().logStudySession(payload);
-      App().showToast(`Logged ${block.minutes}m: ${block.title}`);
+      App().showToast(`Completed ${block.minutes}m: ${block.title}`);
+      await load();
+    } catch (_) {}
+  }
+
+  async function handleUndoSession(sessionId) {
+    if (!sessionId) return;
+    try {
+      await API().deleteStudySession(sessionId);
+      App().showToast("Restored move to queue");
       await load();
     } catch (_) {}
   }
@@ -399,18 +408,20 @@
       ? `
         <div class="open-section hairline-top">
           <div class="section-head">
-            <span class="section-label">Logged Today</span>
+            <span class="section-label">Completed Today</span>
             <span class="mono muted-num">${logged}m total</span>
           </div>
           <div class="hairline-list">
             ${sessions
               .map(
                 (s) => `
-              <div class="hairline-row">
+              <div class="hairline-row is-done-row">
+                <span class="done-check mono" aria-label="Completed">&#10003;</span>
                 <div class="row-copy">
-                  <div class="row-title">${escapeHtml(s.title)}</div>
+                  <div class="row-title is-done-title">${escapeHtml(s.title)}</div>
+                  <div class="row-meta mono">${Number(s.minutes || 0)}m &middot; Done</div>
                 </div>
-                <span class="mono muted-num">${Number(s.minutes || 0)}m</span>
+                <button type="button" class="btn-elevated btn-elevated-sm" data-undo-session="${s.id}">Undo</button>
               </div>`
               )
               .join("")}
@@ -498,6 +509,12 @@
     el.querySelectorAll("[data-log-block]").forEach((btn) => {
       btn.addEventListener("click", () => {
         handleLogBlockDone(parseInt(btn.getAttribute("data-log-block"), 10));
+      });
+    });
+
+    el.querySelectorAll("[data-undo-session]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleUndoSession(parseInt(btn.getAttribute("data-undo-session"), 10));
       });
     });
 

@@ -99,7 +99,33 @@
       "id": "nov-2026",
       "date": "2026-11",
       "month_label": "NOV '26",
-      "name": "Clean Slate Reset (Nov 24–30)",
+      "name": "Pre-Harness Baseline",
+      "phase": "Phase 1: Year 3 Liceum",
+      "is_major": false,
+      "status": "completed",
+      "branches": [
+        "academics",
+        "code",
+        "sigg",
+        "physical"
+      ],
+      "objective": "Completed prior to Harness Day 1 (Dec 13, 2026). All active work rebased cleanly into Dec '26.",
+      "deliverables": {
+        "Academics": "November baseline completed prior to Dec 13 Harness Day 1.",
+        "Physical": "Baseline training schedule established (Mon/Wed Boxing + Tue/Thu Gym)."
+      },
+      "completed_deliverables": [
+        "Academics",
+        "Physical"
+      ],
+      "next_action": "Rebased to Harness Day 1 (Dec 13, 2026).",
+      "baseline_date": "2026-11-24"
+    },
+    {
+      "id": "dec-2026",
+      "date": "2026-12",
+      "month_label": "DEC '26",
+      "name": "Day 1 Launch & Semester 1 Lock",
       "phase": "Phase 1: Year 3 Liceum",
       "is_major": true,
       "status": "active",
@@ -107,77 +133,25 @@
         "academics",
         "code",
         "sigg",
+        "german",
         "physical"
       ],
-      "objective": "First & final leveling from Nov 24: check 100% of remaining Nov boxes — defend Fri Math Trygonometria, clear Week 1 (40 math exercises Tue–Sat), and hit 4/4 core training sessions (Tue/Thu Gym + Wed/Mon Boxing).",
+      "objective": "Harness Day 1 (Dec 13): defend tomorrow's Matematyka Sprawdzian (Dec 14), lock Semester 1 grades cleanly before Dec 23 holiday break, and pivot into Christmas Break Sprint.",
       "deliverables": {
-        "Academics": "Week 1 Math Homework (40 exercises across Tue–Sat: 5/8/9/9/9) + Fri Matematyka (Trygonometria) defense.",
-        "Physical": "4/4 Core Training Sessions (Tue/Thu Gym + Wed/Mon Boxing) + 140g Daily Protein floor."
+        "Math Defense": "Defend Dec 14 Matematyka Sprawdzian and complete pre-holiday Math homework cadence (40 exercises).",
+        "Semester 1 Lock": "Close all remaining Semester 1 school tests and obligations cleanly before Dec 23 break.",
+        "Physical": "Hit 6/6 core training sessions (Mon/Wed Boxing + Tue/Thu Gym) from Dec 14 through Dec 23.",
+        "Break Sprint": "Christmas Break (Dec 23–31): ship 1 unassisted Python/C++ build or CKE problem set + 20m/day German A2->B2."
       },
+      "completed_deliverables": [],
+      "completed_sidequests": [],
       "sidequests": [
         {
-          "id": "sq_nov_jetbrains",
+          "id": "sq_dec_jetbrains",
           "stream": "Code",
-          "title": "JetBrains Youth Coding Club",
-          "detail": "Prerecorded lecture + Codeforces contest (solve >=50%). Triggered immediately once admin approves Codeforces group access.",
+          "title": "JetBrains Coding Club Backlog",
+          "detail": "Complete 1 prerecorded lecture + Codeforces contest set once group access is active.",
           "xp_label": "PROGRAMMING"
-        },
-        {
-          "id": "sq_nov_sigg",
-          "stream": "SIGG",
-          "title": "SIGG Etap Główny (Low Maintenance)",
-          "detail": "Stage 1 active with opening trades placed. Low-maintenance monitoring with team.",
-          "xp_label": "CONTEST"
-        },
-        {
-          "id": "sq_nov_german",
-          "stream": "German",
-          "title": "German Kapitel 1 Open-Book Prep",
-          "detail": "Index textbook pages, direction, and weather vocabulary for Tuesday's open-book sprawdzian.",
-          "xp_label": "LANGUAGE"
-        }
-      ],
-      "next_action": "Tue Nov 24 19:00 Online Math + 20:10 Gym Day 1 -> Fri Nov 27 Matematyka (Trygonometria) -> 40/40 Math exercises by Sat.",
-      "deliverable_counts": {
-        "Academics": {
-          "count": 0,
-          "total": 40,
-          "unit": "exercises"
-        },
-        "Physical": {
-          "count": 0,
-          "total": 4,
-          "unit": "sessions"
-        }
-      },
-      "baseline_date": "2026-11-24"
-    },
-    {
-      "id": "dec-2026",
-      "date": "2026-12",
-      "month_label": "DEC '26",
-      "name": "Semester 1 Lock",
-      "phase": "Phase 1: Year 3 Liceum",
-      "is_major": true,
-      "status": "upcoming",
-      "branches": [
-        "academics",
-        "code",
-        "sigg",
-        "german"
-      ],
-      "objective": "Lock Semester 1 proposed grades cleanly before Dec 23 holiday break; shift to Break Sprint programming once school pauses.",
-      "deliverables": {
-        "Academics": "Maintain 40 math exercises/wk (3 school weeks = 120 ex) + clear School Material Deficit units & defend Dec 1 Chemia + Dec 4 Geografia.",
-        "Physical": "Maintain 2x Boxing (Mon/Wed) + 2x Gym (Tue/Thu) anchor across 3 pre-holiday school weeks (12 sessions)."
-      },
-      "sidequests": [
-        {
-          "id": "sq_dec_break_code",
-          "stream": "Code",
-          "title": "Christmas Break Programming Sprint",
-          "detail": "Switch Today to Break Sprint (Dec 23+): build 1 unassisted Python/C++ project or CKE set with zero school tests.",
-          "xp_label": "VACATION BUILD"
         },
         {
           "id": "sq_dec_sigg",
@@ -190,23 +164,24 @@
           "id": "sq_dec_german",
           "stream": "German",
           "title": "A2 Self-Check / Anki Sprint",
-          "detail": "Optional 20m/day A2 polish during winter break.",
+          "detail": "Optional 20m/day A2->B2 polish during winter break.",
           "xp_label": "LANGUAGE"
         }
       ],
-      "next_action": "Lock Semester 1 grades cleanly, then pivot Dec 23+ into Break Sprint coding.",
+      "next_action": "Defend Dec 14 Matematyka Sprawdzian first, then lock Semester 1 grades before Dec 23.",
       "deliverable_counts": {
-        "Academics": {
+        "Math Defense": {
           "count": 0,
-          "total": 120,
+          "total": 40,
           "unit": "exercises"
         },
         "Physical": {
           "count": 0,
-          "total": 12,
+          "total": 6,
           "unit": "sessions"
         }
-      }
+      },
+      "baseline_date": "2026-12-13"
     },
     {
       "id": "jan-2027",

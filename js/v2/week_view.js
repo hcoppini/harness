@@ -39,7 +39,7 @@
     try {
       const [weekPlan, examsRes] = await Promise.all([
         API().getWeek(App().state.weekDate),
-        API().getExams(false),
+        API().getExams(true),
       ]);
       App().state.weekPlan = weekPlan;
       App().state.examsData = examsRes;
@@ -214,16 +214,20 @@
           .join("")
       : `<div class="empty-line">No weekly targets configured.</div>`;
 
-    // 3. Upcoming Exam Radar (Next 14 Days)
+    // 3. Upcoming Exam Radar (Next 14 Days — including completed with Undo)
     const allExams = (App().state.examsData && App().state.examsData.exams) || [];
     const radarExams = allExams
-      .filter((ex) => !ex.completed)
       .map((ex) => {
         const dl = diffDaysIso(todayIso, ex.exam_date);
         return { ...ex, _daysLeft: dl !== null ? dl : Number(ex.days_left ?? 999) };
       })
       .filter((ex) => ex._daysLeft >= 0 && ex._daysLeft <= 14)
-      .sort((a, b) => a._daysLeft - b._daysLeft || Number(b.weight || 0) - Number(a.weight || 0));
+      .sort(
+        (a, b) =>
+          Number(Boolean(a.completed)) - Number(Boolean(b.completed)) ||
+          a._daysLeft - b._daysLeft ||
+          Number(b.weight || 0) - Number(a.weight || 0)
+      );
 
     const defaultTestDate = shiftIsoDate(todayIso, 3);
     const addTestFormHtml = addTestOpen
@@ -286,8 +290,22 @@
             }
 
             const countdown = formatCountdown(ex._daysLeft);
-            const isSoon = ex._daysLeft <= 1;
+            const isSoon = !ex.completed && ex._daysLeft <= 1;
             const meta = [ex.exam_date, ex.scope].filter(Boolean).join(" · ");
+
+            if (ex.completed) {
+              return `
+                <div class="hairline-row is-done-row">
+                  <span class="done-check mono" aria-label="Completed">&#10003;</span>
+                  <div class="row-copy">
+                    <div class="row-title is-done-title">${escapeHtml(ex.subject)} &mdash; ${escapeHtml(ex.title)}</div>
+                    <div class="row-meta mono">${escapeHtml(meta)} &middot; Done</div>
+                  </div>
+                  <div class="row-gap">
+                    <button type="button" class="btn-elevated btn-elevated-sm" data-exam-undo="${ex.id}">Undo</button>
+                  </div>
+                </div>`;
+            }
 
             return `
               <div class="hairline-row">
@@ -416,6 +434,16 @@
     el.querySelectorAll("[data-exam-done]").forEach((btn) => {
       btn.addEventListener("click", () => {
         handleMarkExamDone(parseInt(btn.getAttribute("data-exam-done"), 10));
+      });
+    });
+    el.querySelectorAll("[data-exam-undo]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = parseInt(btn.getAttribute("data-exam-undo"), 10);
+        try {
+          await API().updateExam(id, { completed: false });
+          App().showToast("Test restored to radar");
+          await load();
+        } catch (_) {}
       });
     });
   }

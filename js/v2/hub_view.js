@@ -167,7 +167,16 @@
 
     try {
       await API().logStudySession(payload);
-      App().showToast(`Logged ${block.minutes}m: ${block.title}`);
+      App().showToast(`Completed ${block.minutes}m: ${block.title}`);
+      await load();
+    } catch (_) {}
+  }
+
+  async function undoSession(sessionId) {
+    if (!sessionId) return;
+    try {
+      await API().deleteStudySession(sessionId);
+      App().showToast("Restored move to queue");
       await load();
     } catch (_) {}
   }
@@ -291,29 +300,48 @@
           </div>
         </div>`;
 
-    const shortlistHtml = shortlist.length
-      ? shortlist
-          .map((b, idx) => {
-            const meta = [b.subject, `${Number(b.minutes || 0)}m`, idx === 0 ? "Active focus" : "Queued"]
-              .filter(Boolean)
-              .join(" · ");
-            return `
-              <div class="hairline-row ${idx === 0 ? "is-focus-row" : ""}">
-                <span class="row-index mono">0${idx + 1}</span>
-                <div class="row-copy">
-                  <div class="row-title">${escapeHtml(b.title)}</div>
-                  <div class="row-meta">${escapeHtml(meta)}</div>
-                </div>
-                <button type="button" class="btn-elevated btn-elevated-sm" data-hub-done="${idx}">Done</button>
-              </div>`;
-          })
-          .join("")
-      : `<div class="empty-line">No remaining moves for today.</div>`;
+    const completedSessions = plan.logged_sessions || [];
+    const activeRowsHtml = shortlist
+      .map((b, idx) => {
+        const meta = [b.subject, `${Number(b.minutes || 0)}m`, idx === 0 ? "Active focus" : "Queued"]
+          .filter(Boolean)
+          .join(" · ");
+        return `
+          <div class="hairline-row ${idx === 0 ? "is-focus-row" : ""}">
+            <span class="row-index mono">0${idx + 1}</span>
+            <div class="row-copy">
+              <div class="row-title">${escapeHtml(b.title)}</div>
+              <div class="row-meta">${escapeHtml(meta)}</div>
+            </div>
+            <button type="button" class="btn-elevated btn-elevated-sm" data-hub-done="${idx}">Done</button>
+          </div>`;
+      })
+      .join("");
 
-    const loggedCount = (plan.logged_sessions || []).length;
+    const completedRowsHtml = completedSessions
+      .map((s) => {
+        const meta = [s.subject, `${Number(s.minutes || 0)}m`, "Completed"].filter(Boolean).join(" · ");
+        return `
+          <div class="hairline-row is-done-row">
+            <span class="done-check mono" aria-label="Completed">&#10003;</span>
+            <div class="row-copy">
+              <div class="row-title is-done-title">${escapeHtml(s.title)}</div>
+              <div class="row-meta">${escapeHtml(meta)}</div>
+            </div>
+            <button type="button" class="btn-elevated btn-elevated-sm" data-hub-undo="${s.id}">Undo</button>
+          </div>`;
+      })
+      .join("");
+
+    const shortlistHtml =
+      activeRowsHtml || completedRowsHtml
+        ? `${activeRowsHtml}${completedRowsHtml}`
+        : `<div class="empty-line">No moves queued for today.</div>`;
+
+    const loggedCount = completedSessions.length;
     const loggedSummaryHtml =
       logged > 0
-        ? `<div class="quiet-footnote mono">Logged today: ${logged}m across ${loggedCount} session${loggedCount === 1 ? "" : "s"}</div>`
+        ? `<div class="quiet-footnote mono">Completed today: ${logged}m across ${loggedCount} session${loggedCount === 1 ? "" : "s"}</div>`
         : "";
 
     // Right Column: Next Anchors & Nearest Exam
@@ -380,7 +408,7 @@
           <div class="open-section">
             <div class="section-head">
               <span class="section-label">Today's Shortlist</span>
-              <span class="mono muted-num">${shortlist.length} / ${plan.max_blocks || 3}</span>
+              <span class="mono muted-num">${completedSessions.length} done &middot; ${shortlist.length} left</span>
             </div>
             <div class="hairline-list">${shortlistHtml}</div>
             ${loggedSummaryHtml}
@@ -435,6 +463,11 @@
     el.querySelectorAll("[data-hub-done]").forEach((btn) => {
       btn.addEventListener("click", () => {
         markBlockDone(parseInt(btn.getAttribute("data-hub-done"), 10));
+      });
+    });
+    el.querySelectorAll("[data-hub-undo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        undoSession(parseInt(btn.getAttribute("data-hub-undo"), 10));
       });
     });
     el.querySelectorAll("[data-hub-jump]").forEach((btn) => {

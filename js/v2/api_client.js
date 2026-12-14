@@ -120,6 +120,9 @@
     logStudySession(payload, opts) {
       return request("/study-sessions", { ...opts, method: "POST", body: payload || {} });
     },
+    deleteStudySession(sessionId, opts) {
+      return request(`/study-sessions/${encodeURIComponent(sessionId)}`, { ...opts, method: "DELETE" });
+    },
 
     // Adherence Heatmap, Exceptions & Triage
     getHeatmap(days = 84, endDate, opts) {
@@ -197,6 +200,34 @@
     },
     getMetro(opts) {
       return fetchJson("/api/metro", opts);
+    },
+    toggleMetroDeliverable(stationId, deliverableKey, opts) {
+      return fetchJson(`/api/metro/${encodeURIComponent(stationId)}/deliverable`, {
+        ...opts,
+        method: "POST",
+        body: { deliverable_key: deliverableKey },
+      });
+    },
+    toggleMetroSidequest(stationId, sidequestId, opts) {
+      return fetchJson(`/api/metro/${encodeURIComponent(stationId)}/sidequest`, {
+        ...opts,
+        method: "POST",
+        body: { sidequest_id: sidequestId },
+      });
+    },
+    advanceMetroStation(stationId, passOver = true, opts) {
+      return fetchJson(`/api/metro/${encodeURIComponent(stationId)}/advance`, {
+        ...opts,
+        method: "POST",
+        body: { pass_over_unfinished: Boolean(passOver) },
+      });
+    },
+    setMetroStationStatus(stationId, status, opts) {
+      return fetchJson(`/api/metro/${encodeURIComponent(stationId)}/status`, {
+        ...opts,
+        method: "POST",
+        body: { status },
+      });
     },
   };
 

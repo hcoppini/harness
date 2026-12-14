@@ -1591,3 +1591,110 @@ button:disabled {
     bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
   }
 }
+
+/* Checked-off / Completed Rows with Dark-Mint Check & Undo */
+.hairline-row.is-done-row {
+  opacity: 0.72;
+}
+.done-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid var(--mint-strong, #24BA91);
+  background: rgba(29, 143, 110, 0.14);
+  color: var(--mint-strong, #24BA91);
+  font-size: 12px;
+  font-weight: 700;
+}
+.row-title.is-done-title {
+  text-decoration: line-through;
+  color: var(--text-muted, #8A8A94);
+}
+
+/* Long Run Interactive Checkboxes & Roadmap Overflow Fix */
+.roadmap-station-btn {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.roadmap-station-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.roadmap-station-date {
+  flex-shrink: 0;
+  min-width: 56px;
+}
+.roadmap-station-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.roadmap-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.roadmap-progress-wrap .hairline-track {
+  flex: 1;
+}
+.roadmap-checklist,
+.roadmap-sidequests {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+.roadmap-sidequests {
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.roadmap-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.check-box {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: linear-gradient(180deg, #17171B 0%, #0C0C0E 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: var(--mint-bright, #24BA91);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 80ms ease, border-color 120ms ease, background 120ms ease;
+}
+.check-box:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+.check-box:active {
+  transform: translateY(1px);
+}
+.check-box.is-checked {
+  border-color: var(--mint-bright, #24BA91);
+  background: rgba(29, 143, 110, 0.2);
+  color: var(--mint-bright, #24BA91);
+}
+.roadmap-station-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+}

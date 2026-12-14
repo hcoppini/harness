@@ -469,3 +469,27 @@ def test_v2_exceptions_preview_and_apply(client):
     for r in applied["redistribution"]:
         if r["date"] in week_days:
             assert week_days[r["date"]]["available_minutes"] == r["new_capacity"]
+
+
+def test_v2_delete_study_session_undo(client):
+    create_res = client.post(
+        "/api/v2/study-sessions",
+        json={
+            "date": "2026-12-13",
+            "category": "exam_defense",
+            "title": "Exam Defense: Matematyka",
+            "minutes": 30,
+            "subject": "Matematyka",
+        },
+    )
+    assert create_res.status_code == 201
+    session_id = create_res.get_json()["session"]["id"]
+
+    del_res = client.delete(f"/api/v2/study-sessions/{session_id}")
+    assert del_res.status_code == 200
+    body = del_res.get_json()
+    assert body["deleted"]["id"] == session_id
+    assert body["today_plan"]["logged_minutes"] == 0
+
+    missing_res = client.delete(f"/api/v2/study-sessions/{session_id}")
+    assert missing_res.status_code == 404
